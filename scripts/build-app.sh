@@ -6,7 +6,7 @@
 # Usage : scripts/build-app.sh [--universal]
 set -eu
 cd "$(dirname "$0")/.."
-VERSION="0.9.0"
+VERSION="0.9.1"
 # Étiquette affichée après la version (« Yamoxy 0.9.0 (beta) ») ; vide pour une version finale.
 RELEASE_LABEL="${KIDSAFE_RELEASE_LABEL-beta}"
 BUNDLE_ID="app.kidsafe.KidSafe"     # identifiant d'origine (KidSafe), gardé : réglages, ouverture au démarrage, mises à jour
