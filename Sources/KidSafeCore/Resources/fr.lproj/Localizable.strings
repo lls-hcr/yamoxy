@@ -559,3 +559,20 @@ Langue : celle du système, ou KIDSAFE_LANG=fr|en.";
 "reset.domains.strict" = "Le mode strict est activé : sans liste blanche, plus aucun site ne s'ouvrira.";
 "reset.general.title" = "Rétablir les réglages généraux ?";
 "reset.general.message" = "Filtrage activé, mode strict désactivé, ouverture au démarrage et message « site bloqué » activés, mise à jour des listes chaque jour. Le mot de passe parent, les protections contre les contournements et la langue ne changent pas.";
+
+/* Réglages → Général → Privoxy et proxy : étape en cours, puis résultat */
+"proxy.step.startingPrivoxy" = "Démarrage de Privoxy…";
+"proxy.step.settingProxy" = "Configuration du proxy du Mac…";
+"proxy.step.removingProxy" = "Retrait du proxy du Mac…";
+"proxy.step.checking" = "Vérification…";
+"proxy.result.configured" = "Proxy configuré à %@ : Privoxy répond et le Mac passe par le filtre.";
+"proxy.result.configuredProblem" = "Configuration terminée à %@, mais %@.";
+"proxy.result.removed" = "Proxy retiré à %@ : le filtrage est désactivé pour tout le Mac.";
+"proxy.result.removedProblem" = "Retrait terminé à %@, mais le proxy du Mac pointe encore vers Privoxy.";
+"proxy.result.checked" = "Vérifié à %@ : tout est en ordre.";
+"proxy.result.checkedProblem" = "Vérifié à %@ : %@. Cliquez sur « Configurer ».";
+"proxy.result.cancelled" = "Annulé : rien n'a été modifié.";
+"proxy.result.privoxyFailed" = "Privoxy n'a pas démarré : le proxy du Mac n'a pas été modifié.";
+"proxy.problem.notRunning" = "Privoxy ne répond pas";
+"proxy.problem.noProxy" = "le proxy du Mac n'est pas en place";
+"proxy.problem.both" = "Privoxy ne répond pas et le proxy du Mac n'est pas en place";

@@ -1481,3 +1481,81 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(fm.fileExists(atPath: old.path) && fm.fileExists(atPath: new.path))
     }
 }
+
+/// Ligne d'état sous « Configurer / Retirer le proxy / Vérifier » : chaque clic doit donner un message clair.
+@Suite(.serialized) struct ProxyActionStatusTests {
+    /// 14:32 aujourd'hui, heure locale.
+    let at = Calendar.current.date(bySettingHour: 14, minute: 32, second: 0, of: Date())!
+
+    @Test func everyStepAndResultIsTranslated() {
+        defer { Localization.forcedLanguage = "fr" }
+        for lang in ["fr", "en"] {
+            Localization.forcedLanguage = lang
+            let steps: [ProxyActionStatus.Step] = [.startingPrivoxy, .settingProxy, .removingProxy, .checking]
+            for s in steps {
+                let p = ProxyActionStatus.progress(s)
+                #expect(p.isProgress && !p.text.hasPrefix("proxy.") && p.text.hasSuffix("…"), "\(lang) \(s)")
+            }
+            var all: [ProxyActionStatus] = []
+            for action in [ProxyActionStatus.Action.configure, .remove, .check] {
+                for (running, ok) in [(true, true), (true, false), (false, true), (false, false)] {
+                    all.append(.result(action, at: at, privoxyRunning: running, systemProxyOK: ok))
+                }
+                all.append(.result(action, at: at, privoxyRunning: true, systemProxyOK: true, error: "execution error: User canceled. (-128)"))
+            }
+            all.append(.result(.configure, at: at, privoxyRunning: false, systemProxyOK: false, privoxyFailed: true))
+            for r in all {
+                #expect(!r.isProgress && !r.text.contains("proxy.") && !r.text.contains("%@"), "\(lang) : \(r.text)")
+            }
+        }
+    }
+
+    @Test func configure() {
+        defer { Localization.forcedLanguage = "fr" }
+        Localization.forcedLanguage = "fr"
+        let ok = ProxyActionStatus.result(.configure, at: at, privoxyRunning: true, systemProxyOK: true)
+        #expect(ok.kind == .success)
+        #expect(ok.text == "Proxy configuré à 14:32 : Privoxy répond et le Mac passe par le filtre.")
+        let half = ProxyActionStatus.result(.configure, at: at, privoxyRunning: true, systemProxyOK: false)
+        #expect(half.kind == .warning && half.text == "Configuration terminée à 14:32, mais le proxy du Mac n'est pas en place.")
+        let failed = ProxyActionStatus.result(.configure, at: at, privoxyRunning: true, systemProxyOK: false, error: "networksetup")
+        #expect(failed.kind == .failure && failed.text == "Le proxy n'a pas pu être réglé : networksetup")
+        let noPrivoxy = ProxyActionStatus.result(.configure, at: at, privoxyRunning: false, systemProxyOK: false, privoxyFailed: true)
+        #expect(noPrivoxy.kind == .failure && noPrivoxy.text.hasPrefix("Privoxy n'a pas démarré"))
+        // Mot de passe administrateur refusé (-128) : annulé, pas une erreur.
+        let cancelled = ProxyActionStatus.result(.configure, at: at, privoxyRunning: true, systemProxyOK: false, error: "User canceled. (-128)")
+        #expect(cancelled.kind == .cancelled && cancelled.text == "Annulé : rien n'a été modifié.")
+    }
+
+    @Test func remove() {
+        defer { Localization.forcedLanguage = "fr" }
+        Localization.forcedLanguage = "fr"
+        let ok = ProxyActionStatus.result(.remove, at: at, privoxyRunning: true, systemProxyOK: false)
+        #expect(ok.kind == .success && ok.text == "Proxy retiré à 14:32 : le filtrage est désactivé pour tout le Mac.")
+        let still = ProxyActionStatus.result(.remove, at: at, privoxyRunning: true, systemProxyOK: true)
+        #expect(still.kind == .warning && still.text.hasPrefix("Retrait terminé à 14:32, mais"))
+        #expect(ProxyActionStatus.result(.remove, at: at, privoxyRunning: true, systemProxyOK: true, error: "(-128)").kind == .cancelled)
+    }
+
+    @Test func check() {
+        defer { Localization.forcedLanguage = "fr" }
+        Localization.forcedLanguage = "fr"
+        let ok = ProxyActionStatus.result(.check, at: at, privoxyRunning: true, systemProxyOK: true)
+        #expect(ok.kind == .success && ok.text == "Vérifié à 14:32 : tout est en ordre.")
+        #expect(ProxyActionStatus.result(.check, at: at, privoxyRunning: false, systemProxyOK: true).text
+                == "Vérifié à 14:32 : Privoxy ne répond pas. Cliquez sur « Configurer ».")
+        #expect(ProxyActionStatus.result(.check, at: at, privoxyRunning: true, systemProxyOK: false).text
+                == "Vérifié à 14:32 : le proxy du Mac n'est pas en place. Cliquez sur « Configurer ».")
+        let both = ProxyActionStatus.result(.check, at: at, privoxyRunning: false, systemProxyOK: false)
+        #expect(both.kind == .warning && both.text.contains("Privoxy ne répond pas et le proxy du Mac"))
+        Localization.forcedLanguage = "en"
+        // L'heure anglaise contient une espace insécable fine (« 2:32 PM ») : on vérifie autour.
+        let en = ProxyActionStatus.result(.check, at: at, privoxyRunning: true, systemProxyOK: false).text
+        #expect(en.hasPrefix("Checked at 2:32") && en.hasSuffix("PM: the Mac's proxy is not set. Click “Set up”."))
+    }
+
+    /// Une vérification instantanée reste visible un instant (sinon : « il ne se passe rien »).
+    @Test func progressStaysVisible() {
+        #expect(ProxyActionStatus.minimumProgress >= 0.4 && ProxyActionStatus.minimumProgress <= 1)
+    }
+}

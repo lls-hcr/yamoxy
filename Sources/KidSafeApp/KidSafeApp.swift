@@ -375,6 +375,28 @@ struct Problem: View {
     }
 }
 
+/// Étape en cours (roue) ou résultat (✓ vert, ⚠︎ orange) des actions sur le proxy du Mac.
+struct ProxyActionStatusLine: View {
+    var status: ProxyActionStatus
+    var body: some View {
+        HStack(spacing: 6) {
+            switch status.kind {
+            case .progress: ProgressView().controlSize(.small)
+            case .success: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            case .warning, .failure: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            case .cancelled: Image(systemName: "xmark.circle").foregroundStyle(.secondary)
+            }
+            Text(status.text)
+                .foregroundStyle(status.kind == .progress || status.kind == .cancelled ? .secondary : .primary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        .font(.callout)
+        .accessibilityElement(children: .combine)
+        .animation(.default, value: status)
+    }
+}
+
 struct CategoryToggle: View {
     @EnvironmentObject var model: AppModel
     var category: Catalog.Category

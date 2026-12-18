@@ -17,6 +17,8 @@ final class AppModel: ObservableObject {
     @Published var installer: PrivoxyInstaller?
     @Published private(set) var privoxyRunning = false
     @Published private(set) var systemProxyOK = false
+    /// Étape en cours ou résultat de « Configurer », « Retirer le proxy » ou « Vérifier » (Réglages → Général).
+    @Published private(set) var proxyActionStatus: ProxyActionStatus?
     @Published private(set) var isApplying = false
     /// Étape en cours de chaque liste pendant une mise à jour (vide le reste du temps).
     @Published private(set) var listProgress: [String: ListProgress] = [:]
@@ -742,28 +744,66 @@ final class AppModel: ObservableObject {
         return (L("lists.summary", time, s.updated, s.unchanged, failures), s.failed > 0)
     }
 
+    /// Boutons « Configurer » et « Retirer le proxy ». Le travail se fait en arrière-plan ;
+    /// `proxyActionStatus` affiche l'étape en cours, puis le résultat.
     func configureSystemProxy(_ enable: Bool) {
         makeController()
         guard let e = endpoint, let privoxy else { lastError = L("app.error.noPrivoxy"); return }
+        guard !proxyBusy else { return }
         if !enable {
             guard requireUnlock() else { return }
             guard confirm(title: L("app.alert.proxyOff.title"), message: L("app.alert.proxyOff.message"),
                           ok: L("app.alert.proxyOff.ok"), style: .warning) else { return }
             proxyWanted = false
-            if let err = SystemStatus.setSystemProxy(e, enable: false, prompt: L("app.proxy.adminPromptOff")),
-               !err.contains("-128") { lastError = L("app.error.proxy", err) }
-            refreshSystemStatus()
-            return
         }
-        // Jamais de proxy vers un Privoxy arrêté : on le démarre d'abord.
-        guard privoxy.start() else { lastError = L("app.error.privoxyStart"); refreshSystemStatus(); return }
-        if let err = SystemStatus.setSystemProxy(e, enable: true, prompt: L("app.proxy.adminPrompt")) {
-            if !err.contains("-128") { lastError = L("app.error.proxy", err) }   // -128 : annulé par l'utilisateur
-        } else {
-            proxyWanted = true
-            lastError = nil
+        healthBusy = true   // pas de contrôle automatique pendant l'action
+        proxyActionStatus = .progress(enable ? .startingPrivoxy : .removingProxy)
+        let prompt = enable ? L("app.proxy.adminPrompt") : L("app.proxy.adminPromptOff")
+        Task.detached {
+            let begin = Date()
+            // Jamais de proxy vers un Privoxy arrêté : on le démarre d'abord.
+            let started = enable ? privoxy.start() : true
+            if enable && started { await MainActor.run { self.proxyActionStatus = .progress(.settingProxy) } }
+            let err = started ? SystemStatus.setSystemProxy(e, enable: enable, prompt: prompt) : nil
+            let running = SystemStatus.isListening(e), pointing = SystemStatus.systemProxyPointsTo(e)
+            await Self.waitMinimumProgress(since: begin)
+            await MainActor.run {
+                self.healthBusy = false
+                self.privoxyRunning = running
+                self.systemProxyOK = pointing
+                if !started { self.lastError = L("app.error.privoxyStart") }
+                else if let err, !AdminShell.isCancel(err) { self.lastError = L("app.error.proxy", err) }
+                else if enable, err == nil { self.lastError = nil }
+                // Le souhait suit le résultat : proxy en place = à garder (retrait annulé ou refusé compris).
+                if enable ? (started && err == nil) : pointing { self.proxyWanted = true }
+                self.proxyActionStatus = .result(enable ? .configure : .remove, at: Date(), privoxyRunning: running,
+                                                 systemProxyOK: pointing, error: err, privoxyFailed: !started)
+            }
         }
-        refreshSystemStatus()
+    }
+
+    /// Bouton « Vérifier » : relit l'état du Mac et affiche le résultat avec l'heure.
+    func checkSystemProxy() {
+        makeController()
+        guard let e = endpoint, !proxyBusy else { refreshSystemStatus(); return }
+        proxyActionStatus = .progress(.checking)
+        Task.detached {
+            let begin = Date()
+            let running = SystemStatus.isListening(e), pointing = SystemStatus.systemProxyPointsTo(e)
+            await Self.waitMinimumProgress(since: begin)
+            await MainActor.run {
+                self.privoxyRunning = running
+                self.systemProxyOK = pointing
+                self.proxyActionStatus = .result(.check, at: Date(), privoxyRunning: running, systemProxyOK: pointing)
+            }
+        }
+    }
+
+    var proxyBusy: Bool { proxyActionStatus?.isProgress ?? false }
+
+    nonisolated private static func waitMinimumProgress(since begin: Date) async {
+        let rest = ProxyActionStatus.minimumProgress - Date().timeIntervalSince(begin)
+        if rest > 0 { try? await Task.sleep(nanoseconds: UInt64(rest * 1_000_000_000)) }
     }
 
     // MARK: - Cycle de vie de Privoxy

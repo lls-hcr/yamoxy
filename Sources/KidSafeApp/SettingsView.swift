@@ -423,9 +423,10 @@ struct GeneralTab: View {
                 HStack {
                     Button(L("app.proxy.configure")) { model.configureSystemProxy(true) }
                     Button(L("app.proxy.remove")) { model.configureSystemProxy(false) }
-                    Button(L("app.general.check")) { model.refreshSystemStatus() }
+                    Button(L("app.general.check")) { model.checkSystemProxy() }
                 }
-                .disabled(model.installer == nil)
+                .disabled(model.installer == nil || model.proxyBusy)
+                if let s = model.proxyActionStatus { ProxyActionStatusLine(status: s) }
             }
             Section(L("updates.section")) {
                 LabeledContent(L("updates.current")) { Text(model.appVersion) }
