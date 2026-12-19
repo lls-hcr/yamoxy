@@ -245,7 +245,17 @@ final class AppModel: ObservableObject {
             }
             await MainActor.run {
                 self.ownerCheckBusy = false
+                // Pas de réponse cette fois-ci (Privoxy occupé) : on garde ce qu'on savait, plutôt que de
+                // croire un instant que plus personne ne gère le proxy.
+                if owner == nil || owner?.owner == .unknown, case .otherAccount = self.proxyOwner?.owner {
+                    self.privoxyRunning = running
+                    return
+                }
                 self.proxyOwner = owner
+                // Géré par un autre compte : une ancienne erreur sur le proxy de ce compte n'a plus de sens.
+                if self.managingAccount != nil, [L("app.error.proxyAuto"), L("app.error.privoxyStart")].contains(self.lastError ?? "") {
+                    self.lastError = nil
+                }
                 if self.otherAccounts != accounts { self.otherAccounts = accounts }
                 self.privoxyRunning = running
             }

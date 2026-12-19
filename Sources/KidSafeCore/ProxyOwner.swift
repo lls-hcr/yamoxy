@@ -29,7 +29,9 @@ public struct ProxyOwner: Equatable, Sendable {
         let text = html.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
         guard text.contains("Privoxy") else { return ProxyOwner(owner: .unknown, endpoint: endpoint, filtering: nil) }
         var filtering: Bool?
-        if let r = text.range(of: #"port \d+,\s*(enabled|disabled)"#, options: .regularExpression) {
+        // Dans la vraie page, un commentaire HTML sépare le port de la virgule (« port 8128<!-- … -->, enabled ») :
+        // une fois les balises remplacées par des espaces, il reste « port 8128 , enabled ».
+        if let r = text.range(of: #"port \d+\s*,\s*(enabled|disabled)"#, options: .regularExpression) {
             filtering = text[r].hasSuffix("enabled")
         }
         let me = URL(fileURLWithPath: home).lastPathComponent

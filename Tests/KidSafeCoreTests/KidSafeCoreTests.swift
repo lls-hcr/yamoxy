@@ -1649,6 +1649,23 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
 
 /// Plusieurs comptes sur le Mac : qui filtre réellement (page show-status de Privoxy) ?
 @Suite struct ProxyOwnerTests {
+    /// Extrait réel de http://p.p/show-status (Privoxy 4.2.0) : un commentaire sépare le port de la virgule.
+    @Test func realStatusPageWithCommentBeforeTheComma() {
+        let html = """
+        <h1>
+          This is <a href="https://www.privoxy.org/">Privoxy</a> 4.2.0 on localhost (127.0.0.1), port 8128<!-- @if-can-toggle-start -->,
+          enabled<!-- if-can-toggle-end@ -->
+        </h1>
+        <li>/Users/lea/Library/Application Support/Yamoxy/privoxy/config</li>
+        """
+        let on = ProxyOwner.parse(showStatus: html, endpoint: .init(host: "127.0.0.1", port: 8128), home: "/Users/tom")
+        #expect(on.owner == .otherAccount("lea"))
+        #expect(on.filtering == true)
+        let off = ProxyOwner.parse(showStatus: html.replacingOccurrences(of: "enabled<", with: "disabled<"),
+                                   endpoint: .init(host: "127.0.0.1", port: 8128), home: "/Users/tom")
+        #expect(off.filtering == false)
+    }
+
     let e = SystemStatus.Endpoint(host: "127.0.0.1", port: 8128)
 
     func page(_ state: String, _ path: String) -> String {
