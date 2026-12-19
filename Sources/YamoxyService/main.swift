@@ -49,6 +49,15 @@ final class Service: @unchecked Sendable {
     var pushedBypass: [String]?
     /// Un réglage du proxy du Mac est en cours (voir `syncProxy`).
     var proxyBusy = false
+    /// Dernières vérifications lentes (`lsof`, `ps`, `scutil`, préférences de Firefox). Elles lancent des
+    /// programmes, qui peuvent prendre des secondes quand le Mac est chargé (changement de session) : faites à
+    /// part sur `probeQueue`, jamais pendant une réponse à une app. Les réponses lisent ce dernier relevé.
+    struct Probe: Sendable { var privoxyUp = false; var proxyOK = false; var firefox = false }
+    var probe = Probe()
+    var probing = false
+    var probeAgain = false
+    var probeWaiters: [@Sendable () -> Void] = []
+    let probeQueue = DispatchQueue(label: "yamoxy.service.probe")
     /// Vrai après une désinstallation : le service attend d'être désinscrit, sans plus rien écrire.
     var uninstalled = false
     /// Apps d'autres sessions déjà relancées après une mise à jour (une tentative par processus).
@@ -95,7 +104,49 @@ final class Service: @unchecked Sendable {
         PrivoxyController.listenerCommand(port: port)?.hasSuffix(" " + configPath) == true
     }
 
-    var privoxyUp: Bool { controller?.isListening == true && isOurs(port: port) }
+    /// Refait les vérifications lentes à part, puis range le relevé, publie l'état et appelle `then` (sur `queue`).
+    /// Une demande arrivée pendant un relevé en déclenche un nouveau : `then` voit toujours un relevé commencé
+    /// après sa demande.
+    func refreshProbe(then: (@Sendable () -> Void)? = nil) {
+        if probing {
+            probeAgain = true
+            if let then { probeWaiters.append(then) }
+            return
+        }
+        probing = true
+        let port = self.port, endpoint = self.endpoint, config = configPath, started = controller != nil
+        probeQueue.async { [self] in
+            var up = false
+            if started, PrivoxyController.isListening(host: "127.0.0.1", port: port),
+               let command = PrivoxyController.listenerCommand(port: port) {
+                // Fin exacte de la ligne de commande : c'est bien notre Privoxy qui écoute, pas celui d'un compte.
+                up = command.hasSuffix(" " + config)
+            }
+            let proxyOK = SystemStatus.systemProxyPointsTo(endpoint)
+            let fresh = Probe(privoxyUp: up, proxyOK: proxyOK, firefox: FirefoxPolicy.isInstalled)
+            queue.async {
+                self.probing = false
+                // Le port a changé entre-temps (Privoxy relancé ailleurs) : ce relevé ne vaut plus, le suivant oui.
+                if port == self.port { self.probe = fresh } else { self.probeAgain = true }
+                self.publish()
+                then?()
+                self.runProbeAgainIfAsked()
+            }
+        }
+    }
+
+    private func runProbeAgainIfAsked() {
+        guard probeAgain else { return }
+        probeAgain = false
+        let waiters = probeWaiters
+        probeWaiters = []
+        if waiters.isEmpty {
+            refreshProbe()
+        } else {
+            let all: @Sendable () -> Void = { for waiter in waiters { waiter() } }
+            refreshProbe(then: all)
+        }
+    }
 
     /// Fichiers de Privoxy à root, lisibles par tous (Privoxy tourne sous `nobody`), modifiables par root seul.
     func secure(_ confDir: URL) {
@@ -126,12 +177,15 @@ final class Service: @unchecked Sendable {
 
     /// Prépare les fichiers de Privoxy et le démarre sous `nobody`.
     func startPrivoxy() {
-        // Port : celui de notre Privoxy s'il tourne déjà. Sinon, quand le service gère le proxy du Mac,
-        // le premier libre à partir de 8128 ; tant qu'il observe seulement (tests), un port pris en haut
-        // de la plage (8199 en descendant), pour ne pas gêner les Privoxy des comptes en 0.9.
+        // Port : celui que le service avait déjà (son fichier de réglages), s'il est libre ou tenu par notre
+        // Privoxy. Le proxy du Mac et les relais des comptes pointent dessus : le garder d'un lancement à l'autre
+        // (mise à jour de l'app, redémarrage) évite de couper internet le temps de tout rediriger.
+        // Sinon, quand le service gère le proxy du Mac, le premier libre à partir de 8128 ; tant qu'il observe
+        // seulement (tests), un port pris en haut de la plage (8199 en descendant), pour ne pas gêner les Privoxy
+        // des comptes en 0.9.
         let current = FileManager.default.fileExists(atPath: configPath)
             ? SystemStatus.listenAddress(configFile: URL(fileURLWithPath: configPath)).port : nil
-        if let current, isOurs(port: current) {
+        if let current, isOurs(port: current) || !PrivoxyController.isListening(host: "127.0.0.1", port: current) {
             port = current
         } else if store.takesOverSystemProxy {
             port = BundledPrivoxy.freePort(preferred: BundledPrivoxy.port) ?? BundledPrivoxy.port
@@ -203,7 +257,7 @@ final class Service: @unchecked Sendable {
             // Exclusions du proxy choisies par le parent : remises quand elles changent.
             let bypass = catalog.advanced.bypassDomains
             let changed = bypass != pushedBypass
-            guard privoxyUp else { return }
+            guard probe.privoxyUp else { return }
             // `networksetup` passe sur chaque réseau du Mac : jusqu'à 30 s. Fait à part, pour que le service
             // continue de répondre aux apps pendant ce temps.
             proxyBusy = true
@@ -217,6 +271,7 @@ final class Service: @unchecked Sendable {
                         self.lastError = "Proxy du Mac : \(err)"; log(self.lastError!)
                     } else {
                         self.pushedBypass = bypass
+                        self.probe.proxyOK = true
                         self.lastError = nil
                         log("Proxy du Mac dirigé vers le port \(port)")
                     }
@@ -230,7 +285,7 @@ final class Service: @unchecked Sendable {
                 if pointed { _ = SystemStatus.setSystemProxy(endpoint, enable: false, prompt: nil) }
                 queue.async {
                     self.proxyBusy = false
-                    if pointed { log("Proxy du Mac retiré") }
+                    if pointed { self.probe.proxyOK = false; log("Proxy du Mac retiré") }
                     self.publish()
                 }
             }
@@ -241,11 +296,17 @@ final class Service: @unchecked Sendable {
     /// rafraîchissement des listes, proxy du Mac, état publié.
     func tick() {
         guard !uninstalled else { return }
-        if let c = controller, !privoxyUp {
-            restarts += 1
-            log("Privoxy ne répond plus : redémarrage (\(restarts))")
-            c.stop(timeout: 1)
-            _ = c.start()
+        // Relevé frais d'abord, à part : Privoxy arrêté → relancé ; proxy du Mac déplacé → remis.
+        refreshProbe { [self] in
+            guard !uninstalled else { return }
+            if let c = controller, !probe.privoxyUp {
+                restarts += 1
+                log("Privoxy ne répond plus : redémarrage (\(restarts))")
+                c.stop(timeout: 1)
+                _ = c.start()
+                refreshProbe()
+            }
+            syncProxy()
         }
         let now = Date()
         if catalog.pauseExpired(at: now) {
@@ -271,7 +332,6 @@ final class Service: @unchecked Sendable {
         if ticks % 20 == 0, catalog.recordsBlocks, let logFile { BlockLog.trim(logFile) }   // toutes les 5 minutes
         let hours = catalog.refreshHours
         if catalog.filteringEnabled, hours > 0, let last = listsAppliedAt, now.timeIntervalSince(last) > Double(hours) * 3600 { reapply() }
-        syncProxy()
         publish()
         if Ctx.isRoot, ticks % 4 == 0 {   // toutes les minutes
             tidySessions()
@@ -336,14 +396,14 @@ final class Service: @unchecked Sendable {
     func currentStatus() -> YamoxyService.Status {
         var s = YamoxyService.Status(
             version: Ctx.version, pid: getpid(), startedAt: Ctx.startedAt, updatedAt: Date(), port: port,
-            privoxyListening: privoxyUp, privoxyRestarts: restarts,
+            privoxyListening: probe.privoxyUp, privoxyRestarts: restarts,
             profileName: store.profile(forAccount: nil).name, filteringEnabled: catalog.filteringEnabled,
             listsAppliedAt: listsAppliedAt, takesOverSystemProxy: store.takesOverSystemProxy,
-            systemProxyOK: SystemStatus.systemProxyPointsTo(endpoint), lastError: lastError)
+            systemProxyOK: probe.proxyOK, lastError: lastError)
         let now = Date()
         s.pausedUntil = catalog.filteringEnabled ? nil : catalog.pausedUntil
         s.blockedServices = catalog.filteringEnabled ? catalog.blockedServices(at: now).map(\.id) : []
-        s.firefoxLocked = FirefoxPolicy.isInstalled
+        s.firefoxLocked = probe.firefox
         s.applyingLists = applying
         return s
     }
@@ -368,15 +428,18 @@ final class Service: @unchecked Sendable {
                 switch effect {
                 case .save: save()
                 case .reapply, .refreshLists: reapply()
-                case .proxy: syncProxy(removeIfOff: true)
+                case .proxy: refreshProbe { [self] in syncProxy(removeIfOff: true) }
                 case .restartPrivoxy:
                     controller?.restart()
                     log("Privoxy redémarré à la demande")
+                    refreshProbe()
                 case .firefox(let on):
                     // Hors root (dossier de test), on ne touche pas aux réglages du Mac.
                     if let err = Ctx.isRoot ? FirefoxPolicy.setDirect(on) : "service de test : réglage du Mac non modifié" {
                         lastError = "Firefox : \(err)"; log(lastError!)
                         reply.error = .failed
+                    } else {
+                        probe.firefox = on
                     }
                 case .clearLog:
                     if let logFile { BlockLog.clear(logFile); secureLog(logFile.deletingLastPathComponent().deletingLastPathComponent()) }
@@ -506,6 +569,8 @@ func runService() -> Never {
     service.queue.async {
         service.startPrivoxy()
         service.publish()
+        // Proxy du Mac vérifié dès le démarrage, sans attendre la première minuterie.
+        service.refreshProbe { service.syncProxy() }
         service.reapply()
     }
     let timer = DispatchSource.makeTimerSource(queue: service.queue)

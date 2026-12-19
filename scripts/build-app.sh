@@ -7,6 +7,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 VERSION="0.10.0"
+# Numéro de build : celui de la version, sauf pour une copie d'essai (KIDSAFE_BUILD), que les apps et le
+# service déjà lancés reconnaissent alors comme une mise à jour et relancent.
+BUILD="${KIDSAFE_BUILD:-$VERSION}"
 # Étiquette affichée après la version (« Yamoxy 0.9.0 (beta) ») ; vide pour une version finale.
 RELEASE_LABEL="${KIDSAFE_RELEASE_LABEL-beta}"
 BUNDLE_ID="app.kidsafe.KidSafe"     # identifiant d'origine (KidSafe), gardé : réglages, ouverture au démarrage, mises à jour
@@ -105,7 +108,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>Yamoxy</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
   <key>CFBundleDevelopmentRegion</key><string>fr</string>
   <key>CFBundleLocalizations</key><array><string>fr</string><string>en</string></array>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
@@ -164,7 +167,7 @@ cat > "$UNI/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>Uninstall Yamoxy</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleLocalizations</key><array><string>en</string><string>fr</string></array>
   <key>LSHasLocalizedDisplayName</key><true/>

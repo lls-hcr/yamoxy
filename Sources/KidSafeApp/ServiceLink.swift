@@ -12,6 +12,10 @@ final class ServiceLink: ObservableObject {
     @Published var active = false
     @Published private(set) var reply: ServiceReply?
     @Published private(set) var reachable = true
+    /// Lectures ratées d'affilée. Une réponse en retard (Mac chargé, changement de session) ne suffit pas à
+    /// annoncer « le service ne répond pas » : il en faut trois, soit une trentaine de secondes.
+    private var failures = 0
+    private static let failuresBeforeUnreachable = 3
     /// Dernier message à montrer sous l'état (action refusée, mode parent expiré…).
     @Published var message: String?
 
@@ -91,6 +95,7 @@ final class ServiceLink: ObservableObject {
             kept.blocks = nil
             kept.monitor = nil
             let changed = !Self.same(reply, kept) || !reachable
+            failures = 0
             reachable = true
             reply = kept
             if changed { onChange() }
@@ -99,7 +104,8 @@ final class ServiceLink: ObservableObject {
             // Connexion perdue (service relancé, mise à jour) : la suivante repart de zéro, verrouillée.
             client?.invalidate()
             client = nil
-            if reachable { reachable = false; onChange() }
+            failures += 1
+            if reachable, failures >= Self.failuresBeforeUnreachable { reachable = false; onChange() }
             return nil
         }
     }
