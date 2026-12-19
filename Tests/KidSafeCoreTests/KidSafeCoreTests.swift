@@ -969,8 +969,25 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(AdvancedSettings.normalizeBypass("https://intranet.corp.example/x") == "intranet.corp.example")
         #expect(AdvancedSettings.normalizeBypass("192.168.1.10") == "192.168.1.10")
         #expect(AdvancedSettings.normalizeBypass("pas valide") == nil)
-        let a = AdvancedSettings(proxyBypass: ["localhost", "corp.example"])
+        let a = AdvancedSettings(proxyBypass: ["localhost", "corp.example"], localNetworkDirect: false)
         #expect(a.bypassDomains == ["localhost", "127.0.0.1", "*.local", "corp.example"])
+    }
+
+    @Test func localNetworkGoesDirectByDefault() throws {
+        // Par défaut, et pour les réglages enregistrés avant la 0.9.6 : le réseau local ne passe pas par Privoxy.
+        let fresh = AdvancedSettings(proxyBypass: ["192.168.1.1", "192.168.0.0/16", "corp.example"])
+        #expect(fresh.localNetworkDirect)
+        #expect(fresh.bypassDomains == ["localhost", "127.0.0.1", "*.local", "169.254.0.0/16", "10.0.0.0/8", "172.16.0.0/12",
+                                        "192.168.0.0/16", "192.168.1.1", "corp.example"])
+        let old = try JSONDecoder().decode(AdvancedSettings.self, from: Data(#"{"logBlocked":false,"proxyBypass":["corp.example"]}"#.utf8))
+        #expect(old.localNetworkDirect)
+        #expect(old.bypassDomains.contains("192.168.0.0/16"))
+        // Case décochée : seules les exclusions de base et celles du parent restent ; le choix est enregistré.
+        var off = old
+        off.localNetworkDirect = false
+        #expect(off.bypassDomains == ["localhost", "127.0.0.1", "*.local", "corp.example"])
+        let saved = try JSONDecoder().decode(AdvancedSettings.self, from: JSONEncoder().encode(off))
+        #expect(!saved.localNetworkDirect)
     }
 
     @Test func olderCatalogsGetDefaultAdvancedSettings() throws {

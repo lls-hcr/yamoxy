@@ -164,6 +164,12 @@ extension AppModel {
         return true
     }
 
+    /// Réseau local en direct (routeur, NAS, imprimante) ou à travers le filtre.
+    func setLocalNetworkDirect(_ on: Bool) {
+        guard mutate(apply: false, { $0.advanced.localNetworkDirect = on }) else { objectWillChange.send(); return }
+        pushBypass()
+    }
+
     func removeBypass(_ d: String) {
         guard mutate(apply: false, { $0.advanced.proxyBypass.removeAll { $0 == d } }) else { return }
         pushBypass()

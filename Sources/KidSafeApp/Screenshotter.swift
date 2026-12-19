@@ -34,6 +34,8 @@ struct Screenshotter {
         dashboard(into: dir)
         // Vérification de mise en page (pas pour le guide) : KIDSAFE_SHOTS_ALERTS=1.
         if ProcessInfo.processInfo.environment["KIDSAFE_SHOTS_ALERTS"] != nil {
+            // Onglet Avancé en entier (le bas, avec les exclusions du proxy, n'apparaît pas dans la fenêtre).
+            shoot(AnyView(TabShot { AdvancedTab().toggleStyle(ColorSwitchStyle()) }), "advanced-full", width: 620, height: 1500, into: dir)
             let (a, _) = AppModel.makeCheckboxAlert(title: L("protect.offer.title"), message: L("protect.offer.message"),
                 choices: [L("protect.offer.bypass"), L("protect.offer.blockWhenClosed"), L("protect.offer.firefox")],
                 ok: L("protect.offer.apply"), cancel: L("protect.offer.later"))

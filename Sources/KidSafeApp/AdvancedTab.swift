@@ -83,6 +83,9 @@ struct AdvancedTab: View {
 
             // Domaines qui ne passent pas par le filtre
             Section(L("adv.bypass")) {
+                Toggle(L("adv.localNetwork"), isOn: Binding(get: { model.catalog.advanced.localNetworkDirect },
+                                                            set: { model.setLocalNetworkDirect($0) }))
+                Text(L("adv.localNetwork.help")).font(.caption).foregroundStyle(.secondary)
                 Text(L("adv.bypass.help")).font(.caption).foregroundStyle(.secondary)
                 HStack {
                     TextField(L("adv.bypass.placeholder"), text: $bypassEntry.text)

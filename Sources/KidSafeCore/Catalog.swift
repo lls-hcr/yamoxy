@@ -250,12 +250,20 @@ public struct AdvancedSettings: Codable, Sendable, Equatable {
     public var logBlocked: Bool
     /// Domaines qui ne passent pas par le proxy (en plus de localhost, 127.0.0.1, *.local).
     public var proxyBypass: [String]
+    /// Les adresses du réseau local (routeur, NAS, imprimante) vont en direct, sans passer par Privoxy.
+    /// Activé par défaut : le Privoxy d'un compte ne peut pas toujours joindre le réseau local (protection
+    /// « Réseau local » de macOS), et les listes de blocage ne concernent pas ces adresses.
+    public var localNetworkDirect: Bool
 
     public static let editorDuration: TimeInterval = 3600
     public static let systemBypass = ["localhost", "127.0.0.1", "*.local"]
+    /// Plages d'adresses privées (RFC 1918) et adresses auto-attribuées, au format de `networksetup`.
+    public static let localNetworkBypass = ["169.254.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 
-    public init(port: Int? = nil, editorUntil: Date? = nil, logBlocked: Bool = false, proxyBypass: [String] = []) {
+    public init(port: Int? = nil, editorUntil: Date? = nil, logBlocked: Bool = false, proxyBypass: [String] = [],
+                localNetworkDirect: Bool = true) {
         self.port = port; self.editorUntil = editorUntil; self.logBlocked = logBlocked; self.proxyBypass = proxyBypass
+        self.localNetworkDirect = localNetworkDirect
     }
 
     public init(from decoder: Decoder) throws {
@@ -263,13 +271,17 @@ public struct AdvancedSettings: Codable, Sendable, Equatable {
         self.init(port: try c.decodeIfPresent(Int.self, forKey: .port),
                   editorUntil: try c.decodeIfPresent(Date.self, forKey: .editorUntil),
                   logBlocked: try c.decodeIfPresent(Bool.self, forKey: .logBlocked) ?? false,
-                  proxyBypass: try c.decodeIfPresent([String].self, forKey: .proxyBypass) ?? [])
+                  proxyBypass: try c.decodeIfPresent([String].self, forKey: .proxyBypass) ?? [],
+                  localNetworkDirect: try c.decodeIfPresent(Bool.self, forKey: .localNetworkDirect) ?? true)
     }
 
     public func editorActive(at date: Date = Date()) -> Bool { editorUntil.map { $0 > date } ?? false }
 
     /// Liste complète pour `networksetup -setproxybypassdomains`.
-    public var bypassDomains: [String] { Self.systemBypass + proxyBypass.filter { !Self.systemBypass.contains($0) } }
+    public var bypassDomains: [String] {
+        let fixed = Self.systemBypass + (localNetworkDirect ? Self.localNetworkBypass : [])
+        return fixed + proxyBypass.filter { !fixed.contains($0) }
+    }
 
     /// Saisie d'une exclusion : domaine (avec ses sous-domaines, `*.exemple.org`) ou adresse IP.
     public static func normalizeBypass(_ raw: String) -> String? {
