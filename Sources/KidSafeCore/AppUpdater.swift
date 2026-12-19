@@ -133,7 +133,7 @@ public enum AppUpdater {
         p.waitUntilExit()
     }
 
-    static func shellQuote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+    public static func shellQuote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
     /// Script de remplacement. La nouvelle app garde son nom du .dmg, dans le même dossier que l'ancienne :
     /// `/Applications/KidSafe.app` remplacée par `/Applications/Yamoxy.app` (l'ancienne disparaît).

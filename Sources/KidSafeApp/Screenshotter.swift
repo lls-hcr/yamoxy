@@ -49,6 +49,60 @@ struct Screenshotter {
             model.loadDemoManagedElsewhere(filtering: false)
             shoot(AnyView(MenuShot()), "menu-managed-paused", width: 330, into: dir)
         }
+        if ProcessInfo.processInfo.environment["KIDSAFE_SHOTS_ALERTS"] != nil {
+            // Menu minimal d'un compte enfant (service système installé).
+            model.child.loadDemo(protection: .protected, blocked: ["tiktok", "instagram"])
+            shoot(AnyView(MenuShot()), "child-protected", width: 330, into: dir)
+            model.child.loadDemo(protection: .paused(until: Date().addingTimeInterval(14 * 60)))
+            shoot(AnyView(MenuShot()), "child-paused", width: 330, into: dir)
+            model.child.loadDemo(protection: .problem(.proxyNotSet))
+            shoot(AnyView(MenuShot()), "child-problem", width: 330, into: dir)
+            model.child.loadDemo(protection: .problem(.unreachable))
+            shoot(AnyView(MenuShot()), "child-unreachable", width: 330, into: dir)
+            model.child.loadDemo(protection: .protectedByAccount("camille"))
+            shoot(AnyView(MenuShot()), "child-legacy", width: 330, into: dir)
+            model.child.loadDemo(protection: .protected, parentMode: true)
+            shoot(AnyView(MenuShot()), "child-parent-mode", width: 330, into: dir)
+            model.child.message = L("child.expired")
+            shoot(AnyView(MenuShot()), "child-expired", width: 330, into: dir)
+            model.child.active = false
+            // Offre du service dans un compte administrateur en 0.9 : carte du menu, puis la fenêtre à chaque étape.
+            model.demoOfferService = true
+            model.loadDemoOwnFiltering()
+            shoot(AnyView(MenuShot()), "setup-menu-card", width: 330, into: dir)
+            model.macAccounts = [MacAccount(name: "camille", fullName: "Camille Martin", isAdmin: true, isCurrent: true),
+                                 MacAccount(name: "lou", fullName: "Lou", isAdmin: false, isCurrent: false),
+                                 MacAccount(name: "sacha", fullName: "Sacha", isAdmin: false, isCurrent: false)]
+            shoot(AnyView(ServiceSetupView()), "setup-offer", width: 520, into: dir)
+            // Mac à un seul compte : autres textes.
+            let several = model.macAccounts
+            model.macAccounts = [several[0]]
+            shoot(AnyView(ServiceSetupView()), "setup-offer-single", width: 520, into: dir)
+            shoot(AnyView(MenuShot()), "setup-menu-card-single", width: 330, into: dir)
+            model.macAccounts = several
+            for step in [SetupStep.approval, .lists, .done] {
+                model.setupStep = step
+                shoot(AnyView(ServiceSetupView()), "setup-\(step)", width: 520, into: dir)
+            }
+            model.setupStep = .handover
+            model.setupError = L("service.refused")
+            shoot(AnyView(ServiceSetupView()), "setup-error", width: 520, into: dir)
+            model.setupStep = nil
+            model.setupError = nil
+            model.demoOfferService = false
+            // Interface complète d'un compte administrateur, branchée sur le service.
+            model.loadDemoService()
+            shoot(AnyView(MenuShot()), "service-menu", width: 330, into: dir)
+            windowShot(tab: 3, "service-general", into: dir)
+            windowShot(tab: 4, "service-advanced", into: dir)
+            model.loadDemoService(locked: true)
+            shoot(AnyView(MenuShot()), "service-menu-locked", width: 330, into: dir)
+            model.loadDemoService(protection: .problem(.proxyNotSet))
+            shoot(AnyView(MenuShot()), "service-menu-noproxy", width: 330, into: dir)
+            model.loadDemoService(protection: .problem(.unreachable))
+            shoot(AnyView(MenuShot()), "service-menu-down", width: 330, into: dir)
+            model.loadDemoService(false)
+        }
         model.loadDemoProtection()   // en dernier : mot de passe de démonstration (le menu ci-dessus n'en a pas)
         windowShot(tab: 3, "protection", scrollTo: "protection", keepTop: 372, into: dir)
     }
@@ -171,7 +225,7 @@ struct Screenshotter {
     }
 
     private func shoot(_ view: AnyView, _ name: String, width: CGFloat, height: CGFloat? = nil, into dir: URL) {
-        let host = NSHostingView(rootView: view.environmentObject(model).environment(\.colorScheme, .light)
+        let host = NSHostingView(rootView: view.environmentObject(model).environmentObject(model.child).environment(\.colorScheme, .light)
                                     .environment(\.controlActiveState, .key))
         host.appearance = NSAppearance(named: .aqua)
         let size = CGSize(width: width, height: height ?? host.fittingSize.height)

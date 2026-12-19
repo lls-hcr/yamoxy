@@ -7,7 +7,7 @@ public enum Monitor {
 
     // MARK: - Compteurs de Privoxy
 
-    public struct Counters: Sendable, Equatable {
+    public struct Counters: Sendable, Equatable, Codable {
         public var requests: Int
         public var blocked: Int
         /// Démarrage de Privoxy (les compteurs repartent de zéro à chaque démarrage).
@@ -19,6 +19,13 @@ public enum Monitor {
     /// Lit les compteurs que Privoxy tient en mémoire (page http://p.p/show-status).
     /// Requête HTTP envoyée directement à Privoxy sur 127.0.0.1 : pas de URLSession, donc pas de blocage
     /// par App Transport Security (qui refuse le HTTP non chiffré dans les apps) et aucun réglage de proxy.
+    /// Variante directe, pour le service (qui lit les compteurs sur sa propre file).
+    public static func countersNow(host: String, port: Int) -> Counters? {
+        guard let html = rawGet(host: host, port: port, url: "http://p.p/show-status"), var c = parseCounters(html) else { return nil }
+        c.since = startDate(port: port)
+        return c
+    }
+
     public static func counters(host: String, port: Int) async -> Counters? {
         await Task.detached {
             guard let html = rawGet(host: host, port: port, url: "http://p.p/show-status"),

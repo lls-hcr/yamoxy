@@ -1,0 +1,152 @@
+import SwiftUI
+import AppKit
+import ServiceManagement
+import KidSafeCore
+
+/// Étapes du passage au service système, affichées dans la fenêtre « Protéger tous les comptes ».
+enum SetupStep: Int, CaseIterable {
+    /// macOS attend l'autorisation du parent dans Réglages Système.
+    case approval
+    /// Le service reprend les réglages de ce compte.
+    case settings
+    /// Le service télécharge et applique les listes ; l'ancien filtre continue pendant ce temps.
+    case lists
+    /// Le proxy du Mac passe sur le filtre du service, l'ancien filtre devient un relais.
+    case handover
+    case done
+
+    var title: String { L("setup.step.\(self)") }
+}
+
+/// Un compte de personne sur ce Mac, tel que la fenêtre le présente.
+struct MacAccount: Equatable, Identifiable {
+    var name: String
+    var fullName: String
+    var isAdmin: Bool
+    var isCurrent: Bool
+    var id: String { name }
+
+    /// Comptes de personnes de ce Mac, le compte courant en premier. Lit le répertoire : jamais sur le fil principal.
+    nonisolated static func all() -> [MacAccount] {
+        let me = NSUserName()
+        return ([me] + AppModel.listOtherAccounts()).map { name in
+            let uid = getpwnam(name).map(\.pointee.pw_uid)
+            return MacAccount(name: name, fullName: AppModel.fullName(of: name),
+                              isAdmin: uid.map { YamoxyService.isAdmin(uid: $0) } ?? false, isCurrent: name == me)
+        }
+    }
+}
+
+/// Comptes de ce Mac et ce que chacun a de Yamoxy : dans la fenêtre d'installation et dans les Réglages.
+struct AccountsList: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if model.macAccounts.isEmpty { ProgressView().controlSize(.small) }
+            ForEach(model.macAccounts) { account in
+                HStack(spacing: 8) {
+                    Image(systemName: account.isAdmin ? "person.badge.key" : "person").frame(width: 18)
+                    Text(account.isCurrent ? L("setup.account.me", account.fullName) : account.fullName)
+                    Spacer()
+                    Text(L(account.isAdmin ? "setup.account.admin" : "setup.account.standard")).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
+/// Fenêtre « Protéger tous les comptes de ce Mac » : ce que fait le service en une phrase, les comptes
+/// concernés, puis une seule ligne de progression pendant l'installation.
+struct ServiceSetupView: View {
+    @EnvironmentObject var model: AppModel
+    var close: () -> Void = {}
+
+    /// Étapes comptées dans la progression (la dernière, `done`, est l'arrivée).
+    private var total: Int { SetupStep.allCases.count - 1 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "shield.lefthalf.filled").font(.system(size: 34)).foregroundStyle(.tint)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L(model.singleAccount ? "setup.title.single" : "setup.title")).font(.title3.weight(.semibold))
+                    Text(L(model.singleAccount ? "setup.intro.single" : "setup.intro")).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            GroupBox(L(model.singleAccount ? "setup.accounts.single" : "setup.accounts")) {
+                AccountsList().frame(maxWidth: .infinity, alignment: .leading).padding(4)
+            }
+            status
+            HStack {
+                if model.setupStep == .approval {
+                    Button(L("service.openSettings")) { SMAppService.openSystemSettingsLoginItems() }
+                }
+                Spacer()
+                switch model.setupStep {
+                case nil:
+                    Button(L("setup.later")) { close() }.keyboardShortcut(.cancelAction)
+                    Button(L("service.offer.install")) { model.startServiceInstall() }
+                        .keyboardShortcut(.defaultAction).disabled(!model.canOfferService)
+                case .done?:
+                    Button(L("setup.close")) { close() }.keyboardShortcut(.defaultAction)
+                default:
+                    if model.setupError != nil {
+                        Button(L("setup.retry")) { model.retryServiceSetup() }.keyboardShortcut(.defaultAction)
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+    }
+
+    /// Une seule ligne d'état : la note avant d'installer, l'étape en cours, l'erreur ou la réussite.
+    @ViewBuilder private var status: some View {
+        if let error = model.setupError {
+            Problem(text: error)
+        } else {
+            switch model.setupStep {
+            case nil:
+                Text(L("setup.note")).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            case .done?:
+                Label(L(model.singleAccount ? "setup.step.done.single" : "setup.step.done"), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            case let step?:
+                VStack(alignment: .leading, spacing: 4) {
+                    ProgressView(value: Double(step.rawValue) + 0.5, total: Double(total))
+                    Text(L("setup.progress", step.rawValue + 1, total, step.title)).font(.callout)
+                    if step == .approval {
+                        Text(L("setup.step.approval.detail")).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Dans le menu d'un compte administrateur en 0.9 : l'offre du service, bien visible sous l'état.
+struct ServiceOfferCard: View {
+    @EnvironmentObject var model: AppModel
+    var open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "shield.lefthalf.filled").font(.title3).foregroundStyle(.tint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L(model.singleAccount ? "setup.title.single" : "setup.card.title")).font(.callout.weight(.semibold))
+                    Text(model.serviceInstallNote ?? L(model.singleAccount ? "setup.card.text.single" : "setup.card.text")).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 4)
+                if model.serviceInstallBusy { ProgressView().controlSize(.small) }
+                else { Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary) }
+            }
+            .padding(8)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.12)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}

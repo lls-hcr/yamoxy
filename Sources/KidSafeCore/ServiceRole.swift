@@ -1,0 +1,94 @@
+import Foundation
+
+// Ce que l'app fait quand le service système est installé : son rôle dans ce compte, et l'état de la
+// protection tel que le service le rapporte. Sans effet de bord, pour être testé.
+
+extension YamoxyService {
+    /// Rôle de l'app dans le compte courant.
+    public enum AppRole: String, Equatable, Sendable {
+        /// Pas de service système : fonctionnement de la 0.9 (Privoxy du compte).
+        case legacy
+        /// Service installé, compte administrateur : interface complète, qui pilote le service.
+        case parent
+        /// Service installé, compte standard : interface minimale, en lecture seule, avec « Mode parent ».
+        case child
+    }
+
+    /// `override` : valeur de KIDSAFE_ROLE (tests).
+    public static func role(serviceInstalled: Bool, isAdmin: Bool, override: String? = nil) -> AppRole {
+        if let forced = override.flatMap(AppRole.init(rawValue:)) { return forced }
+        guard serviceInstalled else { return .legacy }
+        return isAdmin ? .parent : .child
+    }
+
+    /// Le service a-t-il été installé sur ce Mac ? Il publie son état dans un fichier lisible par tous.
+    public static var isInstalled: Bool { FileManager.default.fileExists(atPath: statusFile(in: systemDir).path) }
+
+    /// Le compte fait-il partie du groupe des administrateurs du Mac ?
+    public static func isAdmin(uid: uid_t) -> Bool {
+        if uid == 0 { return true }
+        guard let pw = getpwuid(uid), let admin = getgrnam("admin") else { return false }
+        var count: Int32 = 128
+        var groups = [Int32](repeating: 0, count: Int(count))
+        _ = getgrouplist(pw.pointee.pw_name, Int32(bitPattern: pw.pointee.pw_gid), &groups, &count)
+        return groups.prefix(Int(max(0, count))).contains(Int32(bitPattern: admin.pointee.gr_gid))
+    }
+}
+
+/// État de la protection vu par un compte, d'après la dernière réponse du service.
+public enum ServiceProtection: Equatable, Sendable {
+    case protected
+    /// Le service n'a pas (encore) le proxy du Mac, mais le Yamoxy 0.9 d'un autre compte filtre tout le Mac :
+    /// c'est l'état entre l'installation du service et la reprise du proxy. Nom court du compte.
+    case protectedByAccount(String)
+    /// Pause temporaire : le filtrage reprend tout seul à `until`.
+    case paused(until: Date)
+    /// Filtrage désactivé sans date de reprise.
+    case off
+    case problem(Problem)
+
+    public enum Problem: Equatable, Sendable {
+        /// Le service ne répond pas.
+        case unreachable
+        /// Privoxy est arrêté (le service le relance).
+        case privoxyDown
+        /// Le proxy du Mac ne passe pas par le Privoxy du service : rien n'est filtré.
+        case proxyNotSet
+    }
+
+    public var isProtected: Bool {
+        if case .protectedByAccount = self { return true }
+        return self == .protected
+    }
+
+    /// `legacy` : ce que dit le proxy du Mac (voir `ProxyOwner.detect`). Il ne compte que si le service
+    /// lui-même ne protège pas : un Privoxy d'un autre compte qui filtre vaut alors protection.
+    public static func evaluate(_ reply: ServiceReply?, reachable: Bool, legacy: ProxyOwner?, at now: Date = Date()) -> ServiceProtection {
+        let own = evaluate(reply, reachable: reachable, at: now)
+        guard case .problem = own, let legacy, legacy.filtering == true, case .otherAccount(let name) = legacy.owner else { return own }
+        return .protectedByAccount(name)
+    }
+
+    public static func evaluate(_ reply: ServiceReply?, reachable: Bool, at now: Date = Date()) -> ServiceProtection {
+        guard reachable, let status = reply?.status else { return .problem(.unreachable) }
+        if !status.privoxyListening { return .problem(.privoxyDown) }
+        if !status.systemProxyOK { return .problem(.proxyNotSet) }
+        if !status.filteringEnabled {
+            if let until = status.pausedUntil, until > now { return .paused(until: until) }
+            return .off
+        }
+        return .protected
+    }
+}
+
+extension Catalog {
+    /// Autorise un site pour tout le Mac : ajouté à la liste blanche, retiré des domaines bloqués à la main.
+    /// Renvoie le domaine nettoyé, ou nil si la saisie n'est pas une adresse.
+    @discardableResult
+    public mutating func allow(userInput: String) -> String? {
+        guard let domain = Catalog.normalizeUserDomain(userInput) else { return nil }
+        if !allowlist.contains(domain) { allowlist.append(domain) }
+        blockedDomains.removeAll { $0 == domain }
+        return domain
+    }
+}

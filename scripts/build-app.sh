@@ -6,7 +6,7 @@
 # Usage : scripts/build-app.sh [--universal]
 set -eu
 cd "$(dirname "$0")/.."
-VERSION="0.9.6"
+VERSION="0.10.0"
 # Étiquette affichée après la version (« Yamoxy 0.9.0 (beta) ») ; vide pour une version finale.
 RELEASE_LABEL="${KIDSAFE_RELEASE_LABEL-beta}"
 BUNDLE_ID="app.kidsafe.KidSafe"     # identifiant d'origine (KidSafe), gardé : réglages, ouverture au démarrage, mises à jour
@@ -48,10 +48,10 @@ for a in $ARCHS; do
   fi
   P="$(swift build -c release --build-system native --triple "$a-apple-macosx14.0" --show-bin-path 2>/dev/null | tail -1)"
   [ -x "$P/Yamoxy" ] || { echo "Échec de la compilation ($a)" >&2; exit 1; }
-  mkdir -p "$OUT/$a"; cp "$P/Yamoxy" "$P/yamoxy-blocklist" "$P/YamoxyUninstaller" "$OUT/$a/"
+  mkdir -p "$OUT/$a"; cp "$P/Yamoxy" "$P/yamoxy-blocklist" "$P/YamoxyUninstaller" "$P/YamoxyService" "$OUT/$a/"
   RES="$P/KidSafe_KidSafeCore.bundle"
 done
-for exe in Yamoxy yamoxy-blocklist YamoxyUninstaller; do
+for exe in Yamoxy yamoxy-blocklist YamoxyUninstaller YamoxyService; do
   lipo -create $(for a in $ARCHS; do printf '%s ' "$OUT/$a/$exe"; done) -output "$OUT/$exe"
 done
 BIN="$OUT"
@@ -64,6 +64,25 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/fr.lproj" "$APP/Contents/Resources/en.lproj"
 cp "$BIN/Yamoxy" "$APP/Contents/MacOS/Yamoxy"
 cp "$BIN/yamoxy-blocklist" "$APP/Contents/MacOS/yamoxy-blocklist"
+# Service système (0.10) : déclaré à macOS par SMAppService.daemon depuis Contents/Library/LaunchDaemons.
+cp "$BIN/YamoxyService" "$APP/Contents/MacOS/YamoxyService"
+mkdir -p "$APP/Contents/Library/LaunchDaemons"
+cat > "$APP/Contents/Library/LaunchDaemons/app.kidsafe.KidSafe.service.plist" <<SVC
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>app.kidsafe.KidSafe.service</string>
+  <key>BundleProgram</key><string>Contents/MacOS/YamoxyService</string>
+  <key>AssociatedBundleIdentifiers</key><array><string>app.kidsafe.KidSafe</string></array>
+  <key>MachServices</key><dict><key>app.kidsafe.KidSafe.service</key><true/></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardErrorPath</key><string>/Library/Logs/Yamoxy-service.log</string>
+</dict>
+</plist>
+SVC
 # Ressources dans Contents/Resources (et non à la racine du .app) pour que la signature reste valide.
 cp -R "$RES" "$APP/Contents/Resources/"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"   # dessinée par scripts/make-icon.swift
@@ -108,9 +127,15 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# L'app est commune à tous les comptes du Mac : tout doit y être lisible par tous. Certains fichiers
+# arrivent en 600 ou 640 (captures, fichiers de Privoxy) : un autre compte ne pourrait alors ni les lire,
+# ni vérifier la signature de l'app avant de se relancer après une mise à jour.
+chmod -R u+rwX,go+rX,go-w "$APP"
+
 # Du plus profond au plus haut : outils intégrés, puis l'app.
 sign "$APP/Contents/Helpers/privoxy"
 sign "$APP/Contents/MacOS/yamoxy-blocklist"
+sign "$APP/Contents/MacOS/YamoxyService"
 sign "$APP"
 codesign --verify --strict --deep "$APP"
 SIGNED_BY="$(codesign -dvv "$APP" 2>&1 | sed -n 's/^Authority=//p' | head -1)"

@@ -12,19 +12,19 @@ final class AppModel: ObservableObject {
         var id: String { rawValue }
     }
 
-    @Published private(set) var catalog: Catalog
-    @Published private(set) var status: KidSafeStatus
+    @Published var catalog: Catalog
+    @Published var status: KidSafeStatus
     @Published var installer: PrivoxyInstaller?
-    @Published private(set) var privoxyRunning = false
-    @Published private(set) var systemProxyOK = false
+    @Published var privoxyRunning = false
+    @Published var systemProxyOK = false
     /// Étape en cours ou résultat de « Configurer », « Retirer le proxy » ou « Vérifier » (Réglages → Général).
-    @Published private(set) var proxyActionStatus: ProxyActionStatus?
-    @Published private(set) var isApplying = false
+    @Published var proxyActionStatus: ProxyActionStatus?
+    @Published var isApplying = false
     /// Étape en cours de chaque liste pendant une mise à jour (vide le reste du temps).
     @Published private(set) var listProgress: [String: ListProgress] = [:]
     @Published var lastError: String?
     /// Heure courante, rafraîchie toutes les 30 s (état « bloqué maintenant » des réseaux sociaux).
-    @Published private(set) var now = Date()
+    @Published var now = Date()
     /// État de l'ouverture automatique au démarrage de la session.
     @Published private(set) var loginItemStatus: SMAppService.Status = SMAppService.mainApp.status
     /// Fin du déverrouillage par le mot de passe parent.
@@ -46,7 +46,7 @@ final class AppModel: ObservableObject {
         .flatMap { $0.isEmpty ? nil : URL(string: $0) }
 
     /// Développement : KIDSAFE_SUPPORT_DIR et KIDSAFE_PRIVOXY_CONF isolent l'app de la vraie configuration.
-    private static let env = ProcessInfo.processInfo.environment
+    static let env = ProcessInfo.processInfo.environment
     private var pendingApply: Task<Void, Never>?
     /// Un changement du parent attend d'être appliqué : après l'application, Privoxy est
     /// redémarré pour couper les connexions déjà ouvertes vers les sites désormais bloqués.
@@ -74,6 +74,29 @@ final class AppModel: ObservableObject {
     private var lastAutoProxyFailure: Date?
     private var safetyNoticeShown = false
     private var uninstalling = false
+    /// Surveille le remplacement de l'app sur le disque (mise à jour faite depuis un autre compte).
+    private var versionWatch = AppVersionWatch(running: AppVersionWatch.identity(
+        version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
+        build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String))
+    /// Équipe qui a signé l'app au lancement : la nouvelle version doit venir de la même.
+    private let launchTeamID = AppUpdater.teamID(of: Bundle.main.bundleURL)
+    /// Vrai pendant une relance sur place : quitter sans rien retirer (ni proxy, ni Privoxy).
+    var relaunching = false
+    /// Installation du service système en cours (attente de l'approbation dans Réglages Système).
+    @Published var serviceInstallBusy = false
+    @Published var serviceInstallNote: String?
+    var serviceInstallTimer: Timer?
+    /// Fenêtre « Protéger tous les comptes » : étape en cours (nil : pas commencé), erreur, comptes du Mac.
+    @Published var setupStep: SetupStep?
+    @Published var setupError: String?
+    @Published var macAccounts: [MacAccount] = []
+    /// Mac à un seul compte : le service se présente comme « protéger ce Mac en permanence », pas « tous les comptes ».
+    var singleAccount: Bool { macAccounts.count == 1 }
+    var openServiceSetupHandler: (() -> Void)?
+    /// Captures : montre l'offre du service comme dans un compte administrateur en 0.9.
+    var demoOfferService = false
+    /// Passage de la 0.9 au service en cours : réglages repris, le Privoxy de ce compte filtre encore.
+    var adoptingService: Bool { viaService && [.settings, .lists, .handover].contains(setupStep) }
     /// « Quitter » choisi dans le menu (mot de passe saisi) : seul cas où le proxy est retiré
     /// quand le parent a choisi de couper internet sans KidSafe.
     private var quitByParent = false
@@ -81,8 +104,8 @@ final class AppModel: ObservableObject {
     /// Proposition de protection à montrer au prochain passage de la minuterie (pas au milieu d'une action).
     private var protectionOfferPending = false
     /// Règle « proxy du système » verrouillée dans Firefox (voir FirefoxPolicy).
-    @Published private(set) var firefoxLocked = FirefoxPolicy.isInstalled
-    @Published private(set) var firefoxBusy = false
+    @Published var firefoxLocked = FirefoxPolicy.isInstalled
+    @Published var firefoxBusy = false
     /// Événements récents (arrêts inattendus…), affichés dans le moniteur.
     @Published private(set) var recentEvents: [EventLog.Event] = []
     /// Le parent a branché le Mac sur Privoxy : KidSafe remet le proxy à chaque lancement
@@ -123,13 +146,27 @@ final class AppModel: ObservableObject {
         return PrivoxyInstaller.detectExternal()
     }
 
+    /// Rôle de l'app dans ce compte (voir `YamoxyService.AppRole`). Tant que l'interface complète ne pilote
+    /// pas encore le service, un compte administrateur garde le fonctionnement de la 0.9.
+    static let role = YamoxyService.role(serviceInstalled: YamoxyService.isInstalled, isAdmin: YamoxyService.isAdmin(uid: getuid()),
+                                         override: env["KIDSAFE_ROLE"])
+    /// Compte administrateur avec le service installé : l'interface complète lit et modifie les réglages du Mac
+    /// par le service (voir AppModel+Service.swift). Aucun Privoxy ni proxy n'est géré par l'app.
+    @Published var viaService = false
+    /// Compte standard avec le service installé : interface minimale, aucun Privoxy ni réglage dans ce compte.
+    static var childMode: Bool { role == .child && !isToolMode }
+    let child = ServiceLink()
+
+    /// Lancement outil : captures d'écran ou commande du service système. L'app ne touche à rien d'autre.
+    static var isToolMode: Bool { env["KIDSAFE_SCREENSHOTS"] != nil || env["KIDSAFE_SERVICE_CMD"] != nil }
+
     init() {
         let saved = Language(rawValue: AppModel.prefs.string(forKey: "language") ?? "") ?? .system
         Localization.forcedLanguage = saved == .system ? nil : saved.rawValue
         language = saved
         // Premier lancement sous le nom Yamoxy : une ancienne copie encore ouverte (KidSafe.app) est quittée
         // (elle retire son proxy), puis le dossier de KidSafe est déplacé (en cas d'échec, il reste utilisé).
-        if Self.env["KIDSAFE_SUPPORT_DIR"] == nil, Self.env["KIDSAFE_SCREENSHOTS"] == nil {
+        if Self.env["KIDSAFE_SUPPORT_DIR"] == nil, !Self.isToolMode {
             Self.quitOtherCopies()
             if case .failed(let why) = KidSafePaths.migrateLegacy() { NSLog("Yamoxy : dossier de KidSafe non déplacé (%@)", why) }
         }
@@ -137,10 +174,15 @@ final class AppModel: ObservableObject {
         catalog = (try? engine.loadCatalog()) ?? .default
         status = engine.loadStatus()
         SystemStatus.bypassDomains = catalog.advanced.bypassDomains
-        // Mode capture d'écran (KIDSAFE_SCREENSHOTS) : aucune minuterie, aucun Privoxy, aucun réglage modifié.
-        guard Self.env["KIDSAFE_SCREENSHOTS"] == nil else { return }
-        installer = detectInstaller()
-        refreshSystemStatus()
+        // Mode capture d'écran (KIDSAFE_SCREENSHOTS) ou commande du service (KIDSAFE_SERVICE_CMD) :
+        // aucune minuterie, aucun Privoxy, aucun réglage modifié.
+        guard !Self.isToolMode, !Self.childMode else { return }
+        if Self.role == .parent {
+            startServiceMode()
+        } else {
+            installer = detectInstaller()
+            refreshSystemStatus()
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -191,12 +233,14 @@ final class AppModel: ObservableObject {
     // MARK: - État
 
     var endpoint: SystemStatus.Endpoint? {
-        installer.map { SystemStatus.listenAddress(configFile: $0.configFile) }
+        if viaService { return child.reply?.status.map { .init(host: "127.0.0.1", port: $0.port) } }
+        return installer.map { SystemStatus.listenAddress(configFile: $0.configFile) }
     }
 
     /// Protégé = filtrage actif, Privoxy répond, le proxy du Mac pointe dessus, et les listes sont installées.
     /// Ou : le Privoxy d'un autre compte filtre tout le Mac (voir `managingAccount`).
     var isProtected: Bool {
+        if viaService { return child.protection.isProtected || adoptingService }
         if managingAccount != nil { return proxyOwner?.filtering == true }
         return catalog.filteringEnabled && privoxyRunning && systemProxyOK && status.lastApplied != nil
     }
@@ -210,6 +254,7 @@ final class AppModel: ObservableObject {
     /// Un autre compte filtre tout le Mac (son Yamoxy a réglé le proxy) : son nom complet.
     /// Ses réglages s'appliquent ici ; ceux de ce compte ne servent pas tant que sa session est ouverte.
     var managingAccount: String? {
+        if viaService { return nil }
         guard case .otherAccount(let name) = proxyOwner?.owner, proxyOwner?.endpoint.port != endpoint?.port else { return nil }
         return Self.fullName(of: name)
     }
@@ -217,16 +262,24 @@ final class AppModel: ObservableObject {
     /// Les autres comptes d'utilisateur de ce Mac (noms complets).
     /// Autres comptes de personnes de ce Mac. Lus en arrière-plan (refreshProxyOwner) : jamais pendant
     /// l'affichage du menu, où lancer `dscl` et attendre sa fin perturbait le dessin de la fenêtre.
-    @Published private(set) var otherAccounts: [String] = []
+    @Published var otherAccounts: [String] = []
 
     /// Ce compte filtre tout le Mac, et d'autres comptes existent : sa pause vaut pour eux aussi.
     var filtersOtherAccounts: Bool { managingAccount == nil && systemProxyOK && !otherAccounts.isEmpty }
+    /// Privoxy est-il disponible : celui de ce compte (0.9), ou le service système.
+    var engineReady: Bool { viaService ? child.reachable : installer != nil }
 
     /// Captures (KIDSAFE_SHOTS_ALERTS) : compte enfant filtré par le compte d'un parent.
     func loadDemoManagedElsewhere(filtering: Bool = true) {
         systemProxyOK = false   // le proxy du Mac pointe vers le Privoxy de l'autre compte
         proxyOwner = ProxyOwner(owner: .otherAccount("lea"), endpoint: .init(host: "127.0.0.1", port: (endpoint?.port ?? 8128) + 1),
                                 filtering: filtering)
+    }
+
+    /// Captures : retour à l'état normal d'un compte en 0.9, qui filtre lui-même.
+    func loadDemoOwnFiltering() {
+        systemProxyOK = true
+        proxyOwner = nil
     }
 
     /// Relit à qui appartient le Privoxy du proxy du Mac. Si c'est celui d'un autre compte,
@@ -257,6 +310,13 @@ final class AppModel: ObservableObject {
                     self.lastError = nil
                 }
                 if self.otherAccounts != accounts { self.otherAccounts = accounts }
+                // La carte du menu choisit son texte selon le nombre de comptes : un de plus que les « autres ».
+                if self.macAccounts.isEmpty, self.canOfferService {
+                    Task.detached {
+                        let all = MacAccount.all()
+                        await MainActor.run { if self.macAccounts.isEmpty { self.macAccounts = all } }
+                    }
+                }
                 self.privoxyRunning = running
             }
         }
@@ -290,10 +350,13 @@ final class AppModel: ObservableObject {
     var enabledCount: Int { catalog.categories.filter(\.enabled).count }
     var blockedServicesNow: [SocialService] { catalog.blockedServices(at: now) }
 
-    var hasPassword: Bool { catalog.parentPassword != nil }
-    var isLocked: Bool { parentLock.isLocked(password: catalog.parentPassword, at: now) }
+    var hasPassword: Bool { viaService ? child.reply?.hasPassword == true : catalog.parentPassword != nil }
+    var isLocked: Bool {
+        viaService ? hasPassword && child.reply?.canModify != true : parentLock.isLocked(password: catalog.parentPassword, at: now)
+    }
 
     func refreshSystemStatus() {
+        if viaService { child.refresh(); return }
         makeController()
         guard let e = endpoint else { privoxyRunning = false; systemProxyOK = false; return }
         privoxyRunning = SystemStatus.isListening(e)
@@ -304,6 +367,21 @@ final class AppModel: ObservableObject {
     /// Toutes les 30 s : plages horaires des réseaux sociaux, verrouillage, mise à jour automatique des listes.
     private func tick() {
         now = Date()
+        if viaService {
+            // Le service s'occupe du filtrage ; il reste à l'app sa relance après mise à jour et ses propres rappels.
+            relaunchIfReplaced()
+            if protectionOfferPending, NSApp.modalWindow == nil, !uninstalling {
+                protectionOfferPending = false
+                offerProtection()
+            }
+            guard Self.env["KIDSAFE_SERVICE_SELFTEST"] == nil else { return }
+            noteLoginItemStatus(SMAppService.mainApp.status)
+            if autoUpdateCheck, !isCheckingUpdates,
+               lastUpdateCheck.map({ now.timeIntervalSince($0) > Self.updateCheckInterval }) ?? true {
+                checkForUpdates(manual: false)
+            }
+            return
+        }
         if catalog.pauseExpired(at: now) { resumeIfPauseExpired(); return }
         parentLock.expire(at: now)
         closeExpiredEditor()
@@ -318,6 +396,7 @@ final class AppModel: ObservableObject {
             } catch { lastError = "\(error)" }
         }
         if heartbeatStarted { Heartbeat.beat(heartbeatFile, now: now) }
+        relaunchIfReplaced()
         if protectionOfferPending, NSApp.modalWindow == nil, !uninstalling {
             protectionOfferPending = false
             offerProtection()
@@ -344,6 +423,7 @@ final class AppModel: ObservableObject {
 
     /// Demande le mot de passe parent s'il y en a un. Renvoie vrai si l'action peut continuer.
     func requireUnlock() -> Bool {
+        if viaService { return serviceUnlock() }
         guard isLocked, let hash = catalog.parentPassword else { return true }
         while true {
             let answer = askSecret(title: L("app.lock.title"), message: L("app.lock.message"), ok: L("app.lock.unlock"),
@@ -366,7 +446,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func lock() { parentLock.lock() }
+    func lock() {
+        if viaService { _ = child.call(.lock); return }
+        parentLock.lock()
+    }
 
     func setPassword() {
         guard requireUnlock() else { return }
@@ -375,15 +458,20 @@ final class AppModel: ObservableObject {
 
     /// Saisie et confirmation du nouveau mot de passe (le droit de le changer a déjà été vérifié).
     @discardableResult
-    private func chooseNewPassword() -> Bool {
+    func chooseNewPassword() -> Bool {
         guard let pw = askSecret(title: L("app.password.newTitle"), message: L("app.password.newMessage"), ok: L("app.password.save")),
               !pw.isEmpty else { return false }
         guard let again = askSecret(title: L("app.password.confirmTitle"), message: "", ok: L("app.password.save")) else { return false }
         guard pw == again else { notice(L("app.password.mismatch")); return false }
-        let hash = PasswordHash.make(pw)
         let first = !hasPassword
-        mutate(locked: false, apply: false) { $0.parentPassword = hash }
-        parentLock.unlockByParent(at: Date())
+        if viaService {
+            // Le service calcule l'empreinte et garde cette connexion déverrouillée.
+            guard servicePush(.setPassword(pw)) else { return false }
+        } else {
+            let hash = PasswordHash.make(pw)
+            mutate(locked: false, apply: false) { $0.parentPassword = hash }
+            parentLock.unlockByParent(at: Date())
+        }
         if first { offerProtection(force: true) }
         return true
     }
@@ -392,7 +480,8 @@ final class AppModel: ObservableObject {
     /// permet de choisir un nouveau mot de passe parent ou de le supprimer. Un enfant avec un compte standard
     /// ne le connaît pas ; un enfant administrateur peut de toute façon tout défaire.
     /// Renvoie vrai si KidSafe est déverrouillé ensuite.
-    private func resetForgottenPassword() -> Bool {
+    func resetForgottenPassword() -> Bool {
+        if viaService { return serviceResetForgottenPassword() }
         if let err = AdminShell.run([["/usr/bin/true"]], prompt: L("app.lock.forgotPrompt")) {
             if !AdminShell.isCancel(err) { notice(L("app.lock.forgotFailed")) }
             return false
@@ -425,7 +514,7 @@ final class AppModel: ObservableObject {
         if let bypass, !bypass.enabled {
             choices.append((L("protect.offer.bypass"), { self.mutate(locked: false) { try $0.setEnabled(bypass.id, true) } }))
         }
-        if !catalog.blockWhenClosed {
+        if !catalog.blockWhenClosed, !viaService {   // avec le service, le filtrage ne dépend plus de l'app ouverte
             choices.append((L("protect.offer.blockWhenClosed"), { self.setBlockWhenClosed(true, locked: false) }))
         }
         if firefoxInstalled, !firefoxLocked {
@@ -450,6 +539,7 @@ final class AppModel: ObservableObject {
     /// Verrouille (ou libère) le proxy dans Firefox. macOS demande le mot de passe administrateur.
     func setFirefoxLock(_ on: Bool, locked: Bool = true) {
         if locked { guard requireUnlock() else { objectWillChange.send(); return } }
+        if viaService { serviceSetFirefoxLock(on); return }
         guard !firefoxBusy else { return }
         firefoxBusy = true
         let prompt = on ? L("firefox.adminPrompt") : L("firefox.adminPromptOff")
@@ -491,8 +581,22 @@ final class AppModel: ObservableObject {
     private static func quitOtherCopies() {
         guard let id = Bundle.main.bundleIdentifier else { return }
         let me = Bundle.main.bundleURL.standardizedFileURL
-        for other in NSRunningApplication.runningApplications(withBundleIdentifier: id)
-        where other.processIdentifier != getpid() && other.bundleURL?.standardizedFileURL != me {
+        // Cette même app est déjà ouverte (`open -n`, double lancement) : une seule suffit, celle-ci se retire.
+        // Deux exemplaires afficheraient deux geckos et se disputeraient le proxy. Sauf si l'exemplaire ouvert
+        // date d'avant le remplacement de l'app sur le disque : c'est lui qui est périmé, il est quitté plus bas.
+        let replaced = (try? Bundle.main.executableURL?.resourceValues(forKeys: [.attributeModificationDateKey]))?.attributeModificationDate
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter {
+            $0.processIdentifier != getpid() && !$0.isTerminated
+        }
+        if others.contains(where: { twin in
+            guard twin.bundleURL?.standardizedFileURL == me else { return false }
+            guard let replaced, let launched = twin.launchDate else { return true }
+            return launched >= replaced
+        }) {
+            NSLog("Yamoxy : déjà ouvert, ce second exemplaire se ferme")
+            exit(0)
+        }
+        for other in others {
             other.terminate()
             let end = Date().addingTimeInterval(10)
             while !other.isTerminated && Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
@@ -546,7 +650,7 @@ final class AppModel: ObservableObject {
 
     /// Retour au fonctionnement sans mot de passe parent : propose aussi de désactiver
     /// les protections ajoutées avec lui (catégorie Contournement, règle Firefox).
-    private func removePasswordUnlocked() {
+    func removePasswordUnlocked() {
         var choices: [(title: String, apply: () -> Void)] = []
         if let bypass = catalog.categories.first(where: { $0.id == "bypass" }), bypass.enabled {
             choices.append((L("protect.cleanup.bypass"), { self.mutate(locked: false) { try $0.setEnabled(bypass.id, false) } }))
@@ -556,12 +660,12 @@ final class AppModel: ObservableObject {
         }
         let picked = choices.isEmpty ? [] : checkboxAlert(title: L("protect.cleanup.title"), message: L("protect.cleanup.message"),
                                                            choices: choices.map(\.title), ok: L("protect.cleanup.ok"), cancel: L("protect.cleanup.keep"))
-        mutate(locked: false, apply: false) { $0.removeParentPassword() }
+        if viaService { servicePush(.setPassword(nil)) } else { mutate(locked: false, apply: false) { $0.removeParentPassword() } }
         for (on, choice) in zip(picked ?? [], choices) where on { choice.apply() }
     }
 
     /// Alerte avec des cases cochées par défaut. Renvoie l'état des cases, ou nil si annulée.
-    private func checkboxAlert(title: String, message: String, choices: [String], ok: String, cancel: String) -> [Bool]? {
+    func checkboxAlert(title: String, message: String, choices: [String], ok: String, cancel: String) -> [Bool]? {
         NSApp.activate(ignoringOtherApps: true)
         let (a, boxes) = Self.makeCheckboxAlert(title: title, message: message, choices: choices, ok: ok, cancel: cancel)
         guard a.runModal() == .alertFirstButtonReturn else { return nil }
@@ -633,6 +737,12 @@ final class AppModel: ObservableObject {
     /// `until` : fin d'une pause temporaire ; `locked` faux pour la reprise automatique.
     private func setFiltering(_ on: Bool, until: Date?, locked: Bool = true) {
         if locked { guard requireUnlock() else { return } }
+        if viaService {
+            // Le service met Privoxy en pause et reprend tout seul à l'échéance.
+            mutate(locked: false) { $0.filteringEnabled = on; $0.pausedUntil = on ? nil : until }
+            now = Date()
+            return
+        }
         guard let installer else { lastError = L("app.error.noPrivoxy"); objectWillChange.send(); return }
         guard mutate(locked: false, apply: false, { $0.filteringEnabled = on; $0.pausedUntil = on ? nil : until }) else { return }
         now = Date()
@@ -650,6 +760,7 @@ final class AppModel: ObservableObject {
     private func scheduleResume() {
         resumeTimer?.invalidate()
         resumeTimer = nil
+        guard !viaService else { return }
         guard !catalog.filteringEnabled, let until = catalog.pausedUntil else { return }
         let t = Timer(fire: max(until, Date()), interval: 0, repeats: false) { [weak self] _ in
             Task { @MainActor in self?.resumeIfPauseExpired() }
@@ -808,6 +919,7 @@ final class AppModel: ObservableObject {
     }
 
     func applyNow() {
+        if viaService { serviceRefreshLists(); return }
         guard let installer else { lastError = L("app.error.noPrivoxy"); return }
         guard !isApplying else { scheduleApply(); return }
         isApplying = true
@@ -854,6 +966,7 @@ final class AppModel: ObservableObject {
     /// Boutons « Configurer » et « Retirer le proxy ». Le travail se fait en arrière-plan ;
     /// `proxyActionStatus` affiche l'étape en cours, puis le résultat.
     func configureSystemProxy(_ enable: Bool) {
+        if viaService { serviceConfigureProxy(enable); return }
         makeController()
         guard let e = endpoint, let privoxy else { lastError = L("app.error.noPrivoxy"); return }
         guard !proxyBusy else { return }
@@ -891,6 +1004,7 @@ final class AppModel: ObservableObject {
 
     /// Bouton « Vérifier » : relit l'état du Mac et affiche le résultat avec l'heure.
     func checkSystemProxy() {
+        if viaService { serviceCheckProxy(); return }
         makeController()
         guard let e = endpoint, !proxyBusy else { refreshSystemStatus(); return }
         proxyActionStatus = .progress(.checking)
@@ -908,7 +1022,7 @@ final class AppModel: ObservableObject {
 
     var proxyBusy: Bool { proxyActionStatus?.isProgress ?? false }
 
-    nonisolated private static func waitMinimumProgress(since begin: Date) async {
+    nonisolated static func waitMinimumProgress(since begin: Date) async {
         let rest = ProxyActionStatus.minimumProgress - Date().timeIntervalSince(begin)
         if rest > 0 { try? await Task.sleep(nanoseconds: UInt64(rest * 1_000_000_000)) }
     }
@@ -916,6 +1030,7 @@ final class AppModel: ObservableObject {
     // MARK: - Cycle de vie de Privoxy
 
     func makeController() {
+        guard !viaService else { return }
         installer = installer ?? detectInstaller()
         guard privoxy == nil, let installer, let e = endpoint else { return }
         privoxy = PrivoxyController(binary: installer.privoxyBinary, configFile: installer.configFile, host: e.host, port: e.port,
@@ -924,6 +1039,7 @@ final class AppModel: ObservableObject {
 
     /// Au lancement : démarre Privoxy puis, si le parent l'avait activé, remet le proxy du Mac.
     func startUp() {
+        if viaService { serviceStartUp(); return }
         startHeartbeat()
         ensureFreePort()
         applyPrivoxyOptions()        // ex. journal des blocages requis par les notifications (versions précédentes)
@@ -970,10 +1086,37 @@ final class AppModel: ObservableObject {
     /// ne peut pas être retiré, Privoxy reste allumé et filtre : le Mac ne doit jamais se retrouver sans connexion.
     /// Exception : le parent a choisi de couper internet sans KidSafe. Le proxy et Privoxy restent
     /// alors en place (déconnexion, redémarrage, mise à jour) ; seul « Quitter » avec le mot de passe les retire.
+    /// L'app a été mise à jour depuis un autre compte du Mac : cette session tourne encore sur l'ancienne
+    /// version. On relance la nouvelle sans rien retirer : le filtrage reste en place pendant la relance.
+    func relaunchIfReplaced() {
+        guard !relaunching, !isInstallingUpdate, !uninstalling, NSApp.modalWindow == nil else { return }
+        let app = Bundle.main.bundleURL
+        guard versionWatch.observe(disk: AppVersionWatch.diskVersion(of: app)) else { return }
+        let team = launchTeamID
+        relaunching = true
+        Task.detached {
+            // Vérification de la signature hors du fil principal (elle lit toute l'app).
+            let ok = AppVersionWatch.isLaunchable(app, expectedTeam: team)
+            await MainActor.run {
+                guard ok else { self.relaunching = false; return }   // app incomplète ou étrangère : on réessaiera
+                let env = ProcessInfo.processInfo.environment.filter { $0.key.hasPrefix("KIDSAFE_") }
+                do {
+                    try AppVersionWatch.scheduleRelaunch(app: app, pid: ProcessInfo.processInfo.processIdentifier, env: env)
+                    NSApp.terminate(nil)
+                } catch {
+                    self.relaunching = false
+                }
+            }
+        }
+    }
+
     func shutDown() {
+        if viaService { return }   // le service garde le filtrage et le proxy en place
         healthTimer?.invalidate()
         pendingApply?.cancel()
         Heartbeat.clear(heartbeatFile)
+        // Relance sur place après une mise à jour : la nouvelle version reprend Privoxy et le proxy tels quels.
+        if relaunching { return }
         guard !uninstalling, let e = endpoint else { return }
         if catalog.keepsProxyWhenClosed && !quitByParent { return }
         // setSystemProxy ne touche que les services qui pointent vers Privoxy (aucun : rien à faire).
@@ -1052,6 +1195,7 @@ final class AppModel: ObservableObject {
     }
 
     func restartPrivoxy() {
+        if viaService { servicePush(.restartPrivoxy); return }
         guard let privoxy else { return }
         healthBusy = true
         Task.detached {
@@ -1062,6 +1206,7 @@ final class AppModel: ObservableObject {
 
     /// Remet le Mac dans son état d'origine et place KidSafe dans la corbeille.
     func uninstall() {
+        if viaService { serviceUninstall(); return }
         guard requireUnlock() else { return }
         guard confirm(title: L("app.uninstall.title"), message: L("app.uninstall.message"),
                       ok: L("app.uninstall.ok"), style: .critical) else { return }
@@ -1256,6 +1401,8 @@ final class AppModel: ObservableObject {
 
     /// Quitter arrête les plages horaires (le filtrage, lui, continue) : protégé par le mot de passe.
     func quit() {
+        // Avec le service, quitter l'app ne coupe rien : pas de mot de passe à demander.
+        if viaService { NSApp.terminate(nil); return }
         guard requireUnlock() else { return }
         // Ce compte filtre tout le Mac : sans lui, les autres comptes ne le sont plus non plus.
         if filtersOtherAccounts, !catalog.keepsProxyWhenClosed {
@@ -1273,6 +1420,7 @@ final class AppModel: ObservableObject {
     @discardableResult
     func mutate(locked: Bool = true, apply: Bool = true, fast: Bool = false, _ change: (inout Catalog) throws -> Void) -> Bool {
         if locked, !requireUnlock() { return false }
+        if viaService { return serviceMutate(change) }
         var copy = catalog
         do {
             try change(&copy)
@@ -1319,16 +1467,16 @@ final class AppModel: ObservableObject {
         a.runModal()
     }
 
-    private func askText(title: String, message: String, initial: String) -> String? {
+    func askText(title: String, message: String, initial: String) -> String? {
         ask(title: title, message: message, ok: L("app.add"), field: NSTextField(string: initial))
     }
 
-    private func askSecret(title: String, message: String, ok: String) -> String? {
+    func askSecret(title: String, message: String, ok: String) -> String? {
         ask(title: title, message: message, ok: ok, field: NSSecureTextField(string: ""))
     }
 
     /// Variante avec un troisième bouton (ex. « Mot de passe oublié ? ») : `extra` vrai s'il a été choisi.
-    private func askSecret(title: String, message: String, ok: String, extra: String) -> (value: String?, extra: Bool) {
+    func askSecret(title: String, message: String, ok: String, extra: String) -> (value: String?, extra: Bool) {
         var pressedExtra = false
         let v = ask(title: title, message: message, ok: ok, field: NSSecureTextField(string: ""), extra: extra) { pressedExtra = true }
         return (v, pressedExtra)

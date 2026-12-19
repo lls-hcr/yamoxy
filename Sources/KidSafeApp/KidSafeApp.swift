@@ -1,17 +1,21 @@
 import AppKit
 import Combine
 import KidSafeCore
+import ServiceManagement
 import SwiftUI
 
 @main
 struct KidSafeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
+    /// Pas de gecko dans la barre des menus pendant un diagnostic : il se confondrait avec le vrai Yamoxy.
+    private static let showsIcon = ProcessInfo.processInfo.environment["KIDSAFE_SERVICE_SELFTEST"] == nil
+
     var body: some Scene {
-        MenuBarExtra {
-            MenuView().environmentObject(delegate.model)
+        MenuBarExtra(isInserted: .constant(Self.showsIcon)) {
+            MenuView().environmentObject(delegate.model).environmentObject(delegate.model.child)
         } label: {
-            MenuBarIcon().environmentObject(delegate.model)
+            MenuBarIcon().environmentObject(delegate.model).environmentObject(delegate.model.child)
         }
         .menuBarExtraStyle(.window)
     }
@@ -19,9 +23,10 @@ struct KidSafeApp: App {
 
 struct MenuBarIcon: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var child: ServiceLink
     var body: some View {
         // Gecko net : filtrage actif ; estompé (gris) : désactivé, comme WireGuard.
-        Image(nsImage: GeckoShape.symbol(active: model.isProtected))
+        Image(nsImage: GeckoShape.symbol(active: child.active ? child.protection.isProtected : model.isProtected))
     }
 }
 
@@ -35,18 +40,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsLanguageWatch: AnyCancellable?
     private var monitorPanel: NSPanel?
     private var monitorTimer: Timer?
+    private var setupPanel: NSPanel?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let dir = ProcessInfo.processInfo.environment["KIDSAFE_SCREENSHOTS"] {
             Screenshotter(model: model).run(into: URL(fileURLWithPath: dir))
             exit(0)
         }
+        // Commande du service système (tests de la 0.10) : register, unregister ou status, puis quitte.
+        if let cmd = ProcessInfo.processInfo.environment["KIDSAFE_SERVICE_CMD"] {
+            let out = ServiceControl.run(cmd)
+            if let path = ProcessInfo.processInfo.environment["KIDSAFE_SERVICE_OUT"] {
+                try? out.write(toFile: path, atomically: true, encoding: .utf8)
+            }
+            print(out)
+            exit(0)
+        }
+        // Diagnostic de l'interface complète branchée sur le service (voir ServiceSelfTest).
+        if ProcessInfo.processInfo.environment["KIDSAFE_SERVICE_SELFTEST"] != nil {
+            Task { await ServiceSelfTest.run(model, report: ProcessInfo.processInfo.environment["KIDSAFE_SERVICE_OUT"]) }
+            return
+        }
+        // Compte standard, service système installé : interface minimale, rien d'autre ne démarre.
+        if AppModel.childMode {
+            model.child.onTick = { [weak model] in model?.relaunchIfReplaced() }
+            model.child.start()
+            return
+        }
         // Pas de fenêtre au lancement : KidSafe vit dans la barre de menus.
         // Un double-clic sur l'app déjà ouverte affiche les réglages (applicationShouldHandleReopen).
         model.openSettingsHandler = { [weak self] in self?.showSettings() }
         model.openMonitorHandler = { [weak self] in self?.showMonitor() }
         model.monitorPinHandler = { [weak self] pinned in self?.applyPin(pinned) }
+        model.openServiceSetupHandler = { [weak self] in self?.showServiceSetup() }
+        // Mise à jour depuis la 0.9, compte administrateur : le service est présenté une fois, d'office.
+        // (Première installation : rien de plus au lancement, l'offre est en tête du menu.)
+        let upgraded = AppModel.prefs.object(forKey: "proxyWanted") != nil
         model.startUp()
+        if upgraded, model.canOfferService, ProcessInfo.processInfo.environment["KIDSAFE_SUPPORT_DIR"] == nil,
+           !AppModel.prefs.bool(forKey: AppModel.offerSeenKey) {
+            // Noté seulement une fois la fenêtre affichée : une app quittée dans ses premières secondes la représentera.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                AppModel.prefs.set(true, forKey: AppModel.offerSeenKey)
+                self?.model.showServiceSetup()
+            }
+        }
         // Diagnostic (KIDSAFE_MONITOR_SELFTEST) : lit les compteurs depuis l'app, les affiche et quitte.
         if ProcessInfo.processInfo.environment["KIDSAFE_MONITOR_SELFTEST"] != nil {
             Task { @MainActor in
@@ -76,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if AppModel.childMode { return false }   // pas de réglages dans un compte enfant
         showSettings()
         return false
     }
@@ -103,6 +142,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
         monitorPanel?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Fenêtre « Protéger tous les comptes de ce Mac ». Flottante : elle reste visible pendant que le parent
+    /// donne son autorisation dans Réglages Système, et montre ensuite la progression.
+    func showServiceSetup() {
+        if setupPanel == nil {
+            let p = NSPanel(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            p.contentViewController = NSHostingController(rootView: ServiceSetupView(close: { [weak self] in self?.setupPanel?.close() })
+                                                            .environmentObject(model))
+            p.isReleasedWhenClosed = false
+            p.hidesOnDeactivate = false
+            p.level = .floating
+            p.center()
+            setupPanel = p
+        }
+        setupPanel?.title = Brand.name
+        NSApp.activate(ignoringOtherApps: true)
+        setupPanel?.makeKeyAndOrderFront(nil)
     }
 
     private func applyPin(_ pinned: Bool) {
@@ -148,7 +205,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 // MARK: - Fenêtre de la barre de menus
 
+/// Menu de la barre des menus : minimal dans un compte enfant, complet sinon.
 struct MenuView: View {
+    @EnvironmentObject var child: ServiceLink
+    var body: some View {
+        if child.active { ChildMenu() } else { FullMenu() }
+    }
+}
+
+struct FullMenu: View {
     @EnvironmentObject var model: AppModel
     /// Fenêtre du menu, pour la refermer avant d'ouvrir une autre fenêtre.
     @StateObject private var panel = WindowRef()
@@ -166,15 +231,18 @@ struct MenuView: View {
                     .help(model.isLocked ? L("app.lock.unlock") : L("app.lock.lockNow"))
                 }
             }
+            if model.canOfferService {
+                ServiceOfferCard { panel.close(); model.showServiceSetup() }
+            }
 
             Toggle(isOn: Binding(get: { model.catalog.filteringEnabled }, set: { model.setFiltering($0) })) {
                 Text(L("app.menu.filtering")).font(.headline)
             }
             .toggleStyle(StateSwitchStyle())
-            .disabled(model.installer == nil || model.managingAccount != nil)
+            .disabled(!model.engineReady || model.managingAccount != nil)
 
             if model.catalog.filteringEnabled {
-                PauseMenu().disabled(model.installer == nil || model.managingAccount != nil)
+                PauseMenu().disabled(!model.engineReady || model.managingAccount != nil)
             }
             if model.filtersOtherAccounts {
                 Text(L("owner.allAccounts")).font(.caption).foregroundStyle(.secondary)
@@ -195,7 +263,7 @@ struct MenuView: View {
             Divider()
             VStack(alignment: .leading, spacing: 2) {
                 MenuRow(title: L("app.updateNow"), symbol: "arrow.clockwise", busy: model.isApplying) { model.refreshListsManually() }
-                    .disabled(model.isApplying || model.installer == nil || !model.catalog.filteringEnabled)
+                    .disabled(model.isApplying || !model.engineReady || !model.catalog.filteringEnabled)
                 MenuRow(title: L("app.menu.settings"), symbol: "gearshape") { panel.close(); model.openSettings() }
                 MenuRow(title: L("mon.menu"), symbol: "gauge.with.dots.needle.33percent") { panel.close(); model.openMonitor() }
                 MenuRow(title: L("app.menu.testPrivoxy"), symbol: "stethoscope") { panel.close(); model.openPrivoxyTestPage() }
@@ -357,7 +425,16 @@ struct StatusHeader: View {
             }
             if let other = model.managingAccount {
                 ManagedElsewhere(account: other, filtering: model.proxyOwner?.filtering)
-            } else if model.installer == nil {
+            } else if model.adoptingService {
+                Label(L("service.adopting"), systemImage: "arrow.triangle.2.circlepath")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if model.viaService, !model.child.reachable {
+                // Service désactivé dans Réglages Système, ou arrêté : ce Mac n'est pas filtré.
+                HStack {
+                    Problem(text: L("service.problem.down"))
+                    Button(L("service.openSettings")) { SMAppService.openSystemSettingsLoginItems() }.controlSize(.small)
+                }
+            } else if !model.viaService, model.installer == nil {
                 Problem(text: L("app.problem.noPrivoxy"))
             } else {
                 if !model.privoxyRunning { Problem(text: L("app.problem.notRunning")) }

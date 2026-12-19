@@ -2,7 +2,7 @@ import Foundation
 
 /// Journal des requêtes bloquées par Privoxy (`debug 1024`) : lignes « Crunch: Blocked: … ».
 public enum BlockLog {
-    public struct Entry: Sendable, Equatable, Identifiable {
+    public struct Entry: Sendable, Equatable, Identifiable, Codable {
         public var id: String { "\(date.timeIntervalSince1970)-\(target)" }
         public var date: Date
         public var target: String

@@ -50,6 +50,9 @@ public enum PrivoxyConfigEditor {
         /// Les apps qui ont mémorisé l'adresse du proxy à leur lancement gardent internet ; au lancement
         /// suivant, Yamoxy remet `toggle 1` sans rien réinstaller.
         public var relay = false
+        /// Passage au service système : ce Privoxy ne filtre plus et transmet tout au Privoxy du service, sur ce
+        /// port local. Les programmes qui ont mémorisé son adresse gardent internet et restent filtrés.
+        public var forwardTo: Int?
         public init(harden: Bool = true, removeLegacyBlocklist: Bool = false, active: Bool = true,
                     editActions: Bool = false, logBlocked: Bool = false, relay: Bool = false) {
             self.harden = harden
@@ -71,7 +74,7 @@ public enum PrivoxyConfigEditor {
     /// En pause, `toggle 0` : Privoxy transmet tout sans rien bloquer ni modifier, y compris
     /// ses propres règles (default.action), et http://p.p affiche « disabled ».
     static func directives(_ options: Options) -> [(String, String)] {
-        let filtering = options.active && !options.relay
+        let filtering = options.active && !options.relay && options.forwardTo == nil
         guard options.harden else { return filtering ? [] : [("toggle", "0")] }
         return hardening.map {
             switch $0.0 {
@@ -97,7 +100,8 @@ public enum PrivoxyConfigEditor {
             block.append("# " + pausedMarker)
         }
         let imposed = directives(options)
-        let names = Set(imposed.map(\.0))
+        var names = Set(imposed.map(\.0))
+        if options.forwardTo != nil { names.insert("forward") }   // un seul chemin : vers le filtre du service
         for i in lines.indices {
             if let name = directiveName(lines[i]), names.contains(name) {
                 lines[i] = disabledPrefix + lines[i]
@@ -105,6 +109,7 @@ public enum PrivoxyConfigEditor {
         }
         block += imposed.map { "\($0.0) \($0.1)" }
         if options.logBlocked { block.append("debug 1024   # Yamoxy : journal des requêtes bloquées") }
+        if let port = options.forwardTo { block.append("forward / 127.0.0.1:\(port)") }
         block.append(endMarker)
 
         // Avant `actionsfile user.action` pour que l'utilisateur garde le dernier mot ;
@@ -142,6 +147,20 @@ public enum PrivoxyConfigEditor {
     /// Vrai si le bloc géré est présent et en pause.
     public static func isPaused(_ config: String) -> Bool {
         config.contains("# " + pausedMarker) || config.contains("# " + legacyPausedMarker)
+    }
+
+    /// Port du filtre du service vers lequel le bloc géré renvoie tout (`forwardTo`), sinon nil.
+    public static func forwardPort(in config: String) -> Int? {
+        var inBlock = false
+        for line in splitLines(config) {
+            if isBegin(line) { inBlock = true; continue }
+            if isEnd(line) { break }
+            guard inBlock, directiveName(line) == "forward" else { continue }
+            let parts = line.split(whereSeparator: \.isWhitespace)
+            guard parts.count >= 3, parts[1] == "/", parts[2].hasPrefix("127.0.0.1:") else { continue }
+            return Int(parts[2].dropFirst("127.0.0.1:".count))
+        }
+        return nil
     }
 
     /// Fichiers `actionsfile` actuellement déclarés dans le bloc géré.

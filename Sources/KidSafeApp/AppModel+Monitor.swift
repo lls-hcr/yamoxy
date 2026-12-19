@@ -19,6 +19,7 @@ extension AppModel {
 
     /// Appelé toutes les 5 s tant que la fenêtre du moniteur est ouverte.
     func refreshMonitor() {
+        if viaService { serviceRefreshMonitor(); return }
         loadEvents()
         guard let e = endpoint else { return }
         let file = blockLogFile

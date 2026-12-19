@@ -1,0 +1,435 @@
+import AppKit
+import Foundation
+import KidSafeCore
+import ServiceManagement
+
+/// Compte administrateur sur un Mac où le service système est installé (`viaService`) : l'interface complète
+/// reste la même, mais elle lit et modifie les réglages du Mac par le service. L'app ne lance aucun Privoxy,
+/// ne touche pas au proxy, et le mot de passe parent est vérifié par le service.
+extension AppModel {
+
+    /// Fichiers de Privoxy du service (à root : lisibles, pas modifiables par les comptes).
+    var serviceConfDir: URL { BundledPrivoxy.installDir(supportDir: YamoxyService.systemDir) }
+
+    func startServiceMode() {
+        viaService = true
+        child.interval = 5
+        child.onChange = { [weak self] in self?.absorbService() }
+        child.start(minimalUI: false)
+    }
+
+    /// Reporte dans l'interface l'état rapporté par le service.
+    func absorbService() {
+        objectWillChange.send()   // mot de passe, verrou et « protégé » se lisent directement dans le lien
+        let reply = child.reply, s = reply?.status
+        let running = child.reachable && s?.privoxyListening == true
+        let pointing = child.reachable && s?.systemProxyOK == true
+        if privoxyRunning != running { privoxyRunning = running }
+        if systemProxyOK != pointing { systemProxyOK = pointing }
+        // Service injoignable : plus rien ne tourne, la roue « Mettre à jour les listes » ne doit pas rester figée.
+        let applying = child.reachable && s?.applyingLists == true
+        if isApplying != applying { isApplying = applying }
+        if let s {
+            if firefoxLocked != s.firefoxLocked { firefoxLocked = s.firefoxLocked }
+        }
+        if let c = reply?.catalog, c != catalog { catalog = c }
+        if let l = reply?.lists, l != status { status = l }
+    }
+
+    /// Après le lancement de l'app : reprise éventuelle des réglages de la 0.9, comptes du Mac, note de version.
+    func serviceStartUp() {
+        Task.detached {
+            let accounts = MacAccount.all()
+            let others = accounts.filter { !$0.isCurrent }.map(\.name)
+            await MainActor.run {
+                if self.otherAccounts != others { self.otherAccounts = others }
+                if self.macAccounts != accounts { self.macAccounts = accounts }
+            }
+        }
+        // Passage au service en cours : la fenêtre reprend là où l'app s'était relancée.
+        if Self.prefs.bool(forKey: Self.adoptPendingKey), Self.env["KIDSAFE_NO_ADOPT"] == nil {
+            setupStep = .settings
+            showServiceSetup()
+        }
+        // La première réponse du service dit s'il gère déjà le proxy du Mac.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.adoptServiceIfNeeded() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.announceUpdateIfNeeded() }
+    }
+
+    /// Captures (KIDSAFE_SHOTS_ALERTS) : interface complète branchée sur le service. `on` faux : retour à la 0.9.
+    func loadDemoService(_ on: Bool = true, protection: ServiceProtection = .protected, locked: Bool = false) {
+        viaService = on
+        guard on else { child.active = false; privoxyRunning = true; systemProxyOK = true; return }
+        child.loadDemo(protection: protection, parentMode: !locked, minimalUI: false, catalog: catalog)
+        absorbService()
+    }
+
+    // MARK: - Mot de passe parent
+
+    /// Demande le mot de passe parent et le fait vérifier par le service. Vrai si l'action peut continuer.
+    func serviceUnlock() -> Bool {
+        if child.reply?.canModify == true { return true }
+        guard child.reachable else { lastError = L("service.unreachable"); objectWillChange.send(); return false }
+        guard hasPassword else { lastError = L("service.refused"); objectWillChange.send(); return false }
+        while true {
+            let answer = askSecret(title: L("app.lock.title"), message: L("app.lock.message"), ok: L("app.lock.unlock"),
+                                   extra: L("app.lock.forgot"))
+            if answer.extra {
+                if resetForgottenPassword() { return true }
+                continue
+            }
+            guard let pw = answer.value else { objectWillChange.send(); return false }
+            guard let r = child.call(.unlock(password: pw)) else {
+                lastError = L("service.unreachable"); objectWillChange.send(); return false
+            }
+            switch r.error {
+            case nil:
+                now = Date()
+                return true
+            case .throttled:
+                notice(L("child.throttled", max(1, Int((r.retryAfter ?? Date()).timeIntervalSinceNow.rounded(.up)))))
+                return false
+            default:
+                NSSound.beep()
+            }
+        }
+    }
+
+    /// « Mot de passe oublié ? » : macOS authentifie un administrateur, puis l'outil du service, lancé en root,
+    /// supprime le mot de passe parent. Le parent en choisit ensuite un nouveau, ou s'en passe.
+    func serviceResetForgottenPassword() -> Bool {
+        guard let tool = Bundle.main.url(forAuxiliaryExecutable: "YamoxyService")?.path else { return false }
+        if let err = AdminShell.run([[tool, "reset-password"]], prompt: L("app.lock.forgotPrompt")) {
+            if !AdminShell.isCancel(err) { notice(L("app.lock.forgotFailed")) }
+            return false
+        }
+        _ = child.call(.status)
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = L("app.lock.resetTitle")
+        a.informativeText = L("service.reset.message")
+        a.addButton(withTitle: L("app.lock.resetNew"))
+        a.addButton(withTitle: L("service.reset.none"))
+        if a.runModal() == .alertFirstButtonReturn { chooseNewPassword() }
+        return child.reply?.canModify == true
+    }
+
+    // MARK: - Modifications
+
+    func serviceMutate(_ change: (inout Catalog) throws -> Void) -> Bool {
+        var copy = catalog
+        do { try change(&copy) } catch {
+            lastError = "\(error)"
+            objectWillChange.send()
+            return false
+        }
+        guard copy != catalog else { return true }
+        guard servicePush(.setCatalog(copy)) else { return false }
+        if copy.filteringEnabled { child.burst() }   // le service télécharge et réapplique les listes
+        return true
+    }
+
+    /// Envoie une modification au service. Si le déverrouillage a expiré entre-temps, redemande le mot de passe.
+    @discardableResult
+    func servicePush(_ request: ServiceRequest) -> Bool {
+        // Retirer le proxy de chaque réseau du Mac prend plusieurs secondes : la désinstallation répond plus tard.
+        var timeout: TimeInterval = 5
+        if case .uninstall = request { timeout = 30 }
+        for attempt in 0..<2 {
+            guard let r = child.call(request, timeout: timeout) else {
+                lastError = L("service.unreachable")
+                objectWillChange.send()
+                return false
+            }
+            switch r.error {
+            case nil:
+                lastError = nil
+                absorbService()
+                return true
+            case .locked where attempt == 0:
+                guard serviceUnlock() else { objectWillChange.send(); return false }
+            case .tooSoon:
+                lastError = L("service.tooSoon", max(1, Int((r.retryAfter ?? Date()).timeIntervalSinceNow.rounded(.up))))
+                return false
+            case .failed:
+                lastError = r.status?.lastError ?? L("service.refused")
+                absorbService()
+                return false
+            default:
+                lastError = L("service.refused")
+                objectWillChange.send()
+                return false
+            }
+        }
+        return false
+    }
+
+    func serviceSetFirefoxLock(_ on: Bool) {
+        // Le service pose la règle lui-même : pas de mot de passe administrateur.
+        if servicePush(.setFirefoxLock(on)) {
+            if on, firefoxLocked { notice(L("firefox.done")) }
+        } else if let err = lastError {
+            lastError = L("firefox.error", err)
+        }
+    }
+
+    func serviceRefreshLists() {
+        guard servicePush(.refreshLists) else { return }
+        isApplying = true
+        child.burst()
+    }
+
+    // MARK: - Proxy du Mac
+
+    /// « Configurer » : le service prend en charge le proxy du Mac. « Retirer le proxy » : il le rend.
+    func serviceConfigureProxy(_ enable: Bool) {
+        guard !proxyBusy, requireUnlock() else { return }
+        if !enable {
+            guard confirm(title: L("app.alert.proxyOff.title"), message: L("app.alert.proxyOff.message"),
+                          ok: L("app.alert.proxyOff.ok"), style: .warning) else { return }
+        }
+        proxyActionStatus = .progress(enable ? .settingProxy : .removingProxy)
+        let begin = Date()
+        let pushed = servicePush(.setTakeover(enable))
+        let s = child.reply?.status, failure = pushed ? nil : (lastError ?? L("service.refused"))
+        Task {
+            await Self.waitMinimumProgress(since: begin)
+            let running = s?.privoxyListening == true, pointing = s?.systemProxyOK == true
+            self.proxyActionStatus = .result(enable ? .configure : .remove, at: Date(), privoxyRunning: running,
+                                             systemProxyOK: pointing, error: failure, privoxyFailed: pushed && enable && !running)
+            self.child.burst(for: 20)
+        }
+    }
+
+    func serviceCheckProxy() {
+        guard !proxyBusy else { return }
+        proxyActionStatus = .progress(.checking)
+        let begin = Date()
+        let s = child.call(.status)?.status
+        Task {
+            await Self.waitMinimumProgress(since: begin)
+            self.proxyActionStatus = .result(.check, at: Date(), privoxyRunning: s?.privoxyListening == true,
+                                             systemProxyOK: s?.systemProxyOK == true)
+        }
+    }
+
+    // MARK: - Moniteur et journal
+
+    func serviceRefreshMonitor() {
+        child.request(.monitor) { [weak self] r in
+            guard let self, let m = r?.monitor else { return }
+            self.monitorCounters = m.counters
+            if m.lists != self.status { self.status = m.lists }
+        }
+        // Le dernier blocage vient du journal, réservé au parent déverrouillé.
+        guard catalog.recordsBlocks, child.reply?.canModify == true else { return }
+        child.request(.blockLog(limit: 1)) { [weak self] r in
+            if let blocks = r?.blocks { self?.monitorLastBlock = blocks.first }
+        }
+    }
+
+    func serviceReloadBlockLog() {
+        guard child.reply?.canModify == true else { blockEntries = []; return }
+        child.request(.blockLog(limit: 200)) { [weak self] r in self?.blockEntries = r?.blocks ?? [] }
+    }
+
+    // MARK: - Passage de la 0.9 au service
+
+    /// Réglages de la 0.9 de ce compte, s'il y en a.
+    private var legacyCatalog: Catalog? {
+        guard FileManager.default.fileExists(atPath: engine.paths.catalogFile.path) else { return nil }
+        return try? engine.loadCatalog()
+    }
+
+    /// Le service vient d'être installé et ne gère pas encore le proxy du Mac : il reprend les réglages de
+    /// la 0.9 de ce compte (une seule fois), puis prend en charge le proxy. Chaque étape est affichée dans la
+    /// fenêtre « Protéger tous les comptes » (`setupStep`).
+    func adoptServiceIfNeeded() {
+        guard viaService, Self.env["KIDSAFE_NO_ADOPT"] == nil else { return }
+        // Seulement juste après l'accord donné dans « Protéger tous les comptes… » : jamais parce qu'un service
+        // est déjà installé (sinon ouvrir l'app suffirait à déplacer le proxy du Mac, ou à annuler un
+        // « Retirer le proxy » voulu par le parent).
+        guard Self.prefs.bool(forKey: Self.adoptPendingKey) else { return }
+        setupError = nil
+        setupStep = .settings
+        guard let r = child.call(.status), let s = r.status else { setupError = L("service.unreachable"); return }
+        guard !s.takesOverSystemProxy else { finishServiceSetup(); return }
+        // Un mot de passe existe déjà dans le service : rien n'est repris sans lui (bouton « Configurer »).
+        guard r.canModify else { setupError = L("service.refused"); return }
+        let legacy = legacyCatalog
+        if !Self.prefs.bool(forKey: "serviceAdopted"), let legacy {
+            guard child.call(.importLegacy(legacy))?.error == nil else { setupError = L("service.refused"); return }
+        }
+        Self.prefs.set(true, forKey: "serviceAdopted")
+        // Dans l'ordre, pour que le Mac reste filtré tout du long, sans coupure :
+        // 1. le service finit d'appliquer les listes reprises (le Privoxy de ce compte filtre pendant ce temps) ;
+        // 2. le Privoxy de ce compte devient un relais vers le filtre du service, pour les programmes qui ont
+        //    mémorisé son adresse (apps ouvertes avant, terminaux avec HTTPS_PROXY). Il n'est pas arrêté : un autre
+        //    compte (`nobody`) ne peut pas reprendre son port tant que d'anciennes connexions traînent ;
+        // 3. le proxy du Mac passe sur le filtre du service. Le relais existe déjà : le service, qui arrête les
+        //    anciens filtres une fois le proxy repris, le laisse en place.
+        let old = legacyPrivoxy
+        let servicePort = s.port
+        setupStep = .lists
+        Task.detached {
+            let probe = ServiceClient()
+            defer { probe.invalidate() }
+            try? await Task.sleep(for: .seconds(1))
+            var end = Date().addingTimeInterval(180)
+            while Date() < end, (try? probe.send(.status, timeout: 5).get())?.status?.applyingLists == true {
+                try? await Task.sleep(for: .seconds(1))
+            }
+            await MainActor.run { self.setupStep = .handover }
+            if let old {
+                let options = legacy.map { PrivoxyConfigEditor.Options(catalog: $0) } ?? PrivoxyConfigEditor.Options()
+                do {
+                    try PrivoxyInstaller(confDir: old.config.deletingLastPathComponent(), configFile: old.config, privoxyBinary: old.binary)
+                        .relay(to: servicePort, options: options)
+                } catch {
+                    // L'ancien filtre reste tel quel : il filtre encore, avec ses listes du moment.
+                    NSLog("Yamoxy : ancien filtre non transformé en relais (%@)", error.localizedDescription)
+                }
+            }
+            let failure: String? = await MainActor.run {
+                guard let r = self.child.call(.setTakeover(true), timeout: 20) else { return L("service.unreachable") }
+                return r.error == nil ? nil : L("service.refused")
+            }
+            if let failure { await MainActor.run { self.setupError = failure }; return }
+            // Le service règle le proxy sur chaque réseau du Mac : jusqu'à une trentaine de secondes.
+            end = Date().addingTimeInterval(90)
+            var set = false
+            while Date() < end, !set {
+                set = (try? probe.send(.status, timeout: 5).get())?.status?.systemProxyOK == true
+                if !set { try? await Task.sleep(for: .seconds(1)) }
+            }
+            let ok = set
+            await MainActor.run {
+                if ok { self.finishServiceSetup() } else { self.setupError = L("setup.error.proxy") }
+            }
+        }
+    }
+
+    private func finishServiceSetup() {
+        Self.prefs.removeObject(forKey: Self.adoptPendingKey)
+        setupError = nil
+        setupStep = .done
+        lastError = nil
+        absorbService()
+        child.burst()
+    }
+
+    /// Bouton « Réessayer » de la fenêtre, après une étape en échec.
+    func retryServiceSetup() {
+        if viaService { adoptServiceIfNeeded() } else { setupStep = nil; setupError = nil; startServiceInstall() }
+    }
+
+    /// Ouvre la fenêtre « Protéger tous les comptes de ce Mac ».
+    func showServiceSetup() {
+        Task.detached {
+            let accounts = MacAccount.all()
+            await MainActor.run { if self.macAccounts != accounts { self.macAccounts = accounts } }
+        }
+        openServiceSetupHandler?()
+    }
+
+    /// Posé quand le parent accepte l'installation du service ; la reprise se fait au lancement suivant.
+    static let adoptPendingKey = "serviceAdoptPending"
+    /// La fenêtre a déjà été présentée d'office une fois dans ce compte.
+    static let offerSeenKey = "serviceOfferSeen"
+
+    /// Le Privoxy que la 0.9 fait tourner dans ce compte, s'il écoute encore.
+    private var legacyPrivoxy: (binary: URL, config: URL, host: String, port: Int)? {
+        let dir = BundledPrivoxy.installDir(supportDir: engine.paths.supportDir)
+        let config = dir.appendingPathComponent("config")
+        guard FileManager.default.fileExists(atPath: config.path) else { return nil }
+        let e = SystemStatus.listenAddress(configFile: config)
+        guard PrivoxyController.listenerCommand(port: e.port)?.hasSuffix(" " + config.path) == true else { return nil }
+        return (dir.appendingPathComponent("bin/privoxy"), config, e.host, e.port)
+    }
+
+    /// Le service est-il proposé dans ce compte ? (compte administrateur en 0.9, service pas encore installé)
+    var canOfferService: Bool {
+        if demoOfferService { return true }
+        return !viaService && !Self.childMode && !Self.isToolMode && !YamoxyService.isInstalled && YamoxyService.isAdmin(uid: getuid())
+            && Bundle.main.url(forAuxiliaryExecutable: "YamoxyService") != nil
+    }
+
+    /// Bouton « Installer » de la fenêtre « Protéger tous les comptes » : installe le service système. macOS
+    /// demande une approbation dans Réglages Système ; le filtrage de ce compte continue pendant l'attente, puis
+    /// l'app se relance et pilote le service.
+    func startServiceInstall() {
+        guard canOfferService, !serviceInstallBusy, requireUnlock() else { return }
+        setupError = nil
+        let daemon = ServiceControl.daemon
+        do { try daemon.register() } catch {
+            // « Operation not permitted » : l'approbation manque encore, c'est le cas normal.
+            if daemon.status != .requiresApproval && daemon.status != .enabled {
+                setupError = L("service.offer.failed", error.localizedDescription)
+                return
+            }
+        }
+        if daemon.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        setupStep = .approval
+        serviceInstallBusy = true
+        serviceInstallNote = L("setup.card.waiting")
+        let deadline = Date().addingTimeInterval(10 * 60)
+        serviceInstallTimer?.invalidate()
+        serviceInstallTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if YamoxyService.isInstalled, ServiceClient().send(.status, timeout: 2).isSuccess {
+                    self.serviceInstallTimer?.invalidate()
+                    self.switchToService()
+                } else if Date() > deadline {
+                    self.serviceInstallTimer?.invalidate()
+                    self.serviceInstallBusy = false
+                    self.serviceInstallNote = nil
+                    self.setupStep = nil
+                    self.setupError = L("service.offer.timeout")
+                }
+            }
+        }
+    }
+
+    /// Le service répond : l'app se relance sans rien retirer. À son lancement, elle pilote le service,
+    /// qui reprend les réglages et le proxy (`adoptServiceIfNeeded`).
+    private func switchToService() {
+        serviceInstallNote = L("service.offer.done")
+        Self.prefs.set(true, forKey: Self.adoptPendingKey)
+        relaunching = true
+        do {
+            try AppVersionWatch.scheduleRelaunch(app: Bundle.main.bundleURL, pid: ProcessInfo.processInfo.processIdentifier)
+            NSApp.terminate(nil)
+        } catch {
+            relaunching = false
+            serviceInstallBusy = false
+            serviceInstallNote = nil
+            setupError = L("service.offer.restart")
+        }
+    }
+
+    // MARK: - Désinstallation
+
+    /// Remet le Mac dans son état d'origine : le service retire le proxy, la règle de Firefox et ses fichiers,
+    /// puis il est désinscrit de macOS ; l'app et les réglages de ce compte vont à la corbeille.
+    func serviceUninstall() {
+        guard requireUnlock() else { return }
+        guard confirm(title: L("app.uninstall.title"), message: L("app.uninstall.message"),
+                      ok: L("app.uninstall.ok"), style: .critical) else { return }
+        guard servicePush(.uninstall) else {
+            notice(L("service.uninstall.failed", lastError ?? ""))
+            return
+        }
+        try? ServiceControl.daemon.unregister()
+        _ = KidSafeUninstaller.perform(paths: engine.paths, endpoints: [], adminPrompt: nil)
+        try? SMAppService.mainApp.unregister()
+        let app = Bundle.main.bundleURL
+        if app.pathExtension == "app" { NSWorkspace.shared.recycle([app]) { _, _ in } }
+        notice(L("app.uninstall.done"))
+        NSApp.terminate(nil)
+    }
+}
+
+private extension Result {
+    var isSuccess: Bool { if case .success = self { return true } else { return false } }
+}

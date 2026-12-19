@@ -1719,3 +1719,610 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(other.owner == .unknown && other.filtering == nil)
     }
 }
+
+/// Réglages de tout le Mac (0.10) : profil « Ce Mac », reprise d'un catalogue 0.9, fichier.
+@Suite struct ProfileStoreTests {
+    private func tempFile() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("profiles-\(UUID().uuidString).json")
+    }
+
+    @Test func freshStoreHasOneProfileForEveryAccount() {
+        let store = ProfileStore.fresh(catalog: .default, name: "Ce Mac")
+        #expect(store.isValid)
+        #expect(store.profiles.map(\.id) == [ProfileStore.thisMacID])
+        #expect(store.parentPassword == nil)
+        #expect(store.profile(forAccount: "lea").id == ProfileStore.thisMacID)
+        #expect(store.profile(forAccount: nil).id == ProfileStore.thisMacID)
+    }
+
+    @Test func importingA09CatalogMovesThePasswordToTheMac() {
+        var old = Catalog.default
+        old.blockedDomains = ["www.letemps.ch"]
+        old.parentPassword = PasswordHash.make("secret", iterations: 1000)
+        let store = ProfileStore.importing(legacy: old, name: "Ce Mac")
+        #expect(store.parentPassword?.verify("secret") == true)
+        let profile = store.profile(forAccount: "tom")
+        #expect(profile.catalog.blockedDomains == ["www.letemps.ch"])
+        #expect(profile.catalog.parentPassword == nil)
+        #expect(profile.catalog.categories == old.categories)
+    }
+
+    @Test func unknownOrStaleAssignmentFallsBackToDefault() {
+        var store = ProfileStore.fresh(catalog: .default, name: "Ce Mac")
+        var strict = Catalog.default
+        strict.strictMode = true
+        store.profiles.append(.init(id: "lea", name: "Léa", catalog: strict))
+        store.assignments = ["lea": "lea", "tom": "disparu"]
+        #expect(store.isValid)
+        #expect(store.profile(forAccount: "lea").catalog.strictMode)
+        #expect(store.profile(forAccount: "tom").id == ProfileStore.thisMacID)
+        #expect(store.profile(forAccount: "inconnu").id == ProfileStore.thisMacID)
+    }
+
+    @Test func updateNeverStoresAPasswordInAProfile() {
+        var store = ProfileStore.fresh(catalog: .default, name: "Ce Mac")
+        let ok = store.update(profileID: ProfileStore.thisMacID) {
+            $0.blockedDomains.append("tiktok.com")
+            $0.parentPassword = PasswordHash.make("x", iterations: 1000)
+        }
+        #expect(ok)
+        #expect(store.profiles[0].catalog.blockedDomains.contains("tiktok.com"))
+        #expect(store.profiles[0].catalog.parentPassword == nil)
+        let missing = store.update(profileID: "absent") { $0.strictMode = true }
+        #expect(!missing)
+    }
+
+    @Test func saveAndLoadRoundTripWithPrivatePermissions() throws {
+        let url = tempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        var store = ProfileStore.importing(legacy: .default, name: "Ce Mac")
+        store.parentPassword = PasswordHash.make("pw", iterations: 1000)
+        try store.save(to: url)
+        let perms = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+        #expect(perms == 0o600)
+        #expect(try ProfileStore.load(from: url) == store)
+        let raw = try String(contentsOf: url, encoding: .utf8)
+        #expect(!raw.contains("\"pw\""))
+    }
+
+    @Test func refusesNewerOrBrokenFiles() throws {
+        let url = tempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        var store = ProfileStore.fresh(catalog: .default, name: "Ce Mac")
+        store.version = ProfileStore.currentVersion + 1
+        try store.save(to: url)
+        #expect(throws: ProfileStore.LoadError.newerVersion(ProfileStore.currentVersion + 1)) { try ProfileStore.load(from: url) }
+
+        store.version = ProfileStore.currentVersion
+        store.defaultProfileID = "absent"
+        try store.save(to: url)
+        #expect(throws: ProfileStore.LoadError.invalid) { try ProfileStore.load(from: url) }
+
+        try Data("{pas du json".utf8).write(to: url)
+        #expect(throws: (any Error).self) { try ProfileStore.load(from: url) }
+    }
+}
+
+/// Règles du service système (0.10) : qui peut modifier, mot de passe parent, frein aux essais.
+@Suite struct ServiceLogicTests {
+    private let admin = ServiceClientInfo(uid: 501, isAdmin: true)
+    private let child = ServiceClientInfo(uid: 502, isAdmin: false)
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func logic(password: String? = nil) -> ServiceLogic {
+        var store = ProfileStore.fresh(catalog: .default, name: "Ce Mac")
+        store.parentPassword = password.map { PasswordHash.make($0, iterations: 1000) }
+        var l = ServiceLogic(store: store)
+        l.hashIterations = 1000
+        return l
+    }
+
+    private func changed() -> Catalog {
+        var c = Catalog.default
+        c.blockedDomains = ["tiktok.com"]
+        return c
+    }
+
+    @Test func withoutPasswordOnlyAnAdminCanModify() {
+        var l = logic()
+        var s = ServiceSession()
+        let denied = l.handle(.setCatalog(changed()), client: child, session: &s, at: t0)
+        #expect(denied.reply.error == .adminOnly)
+        #expect(denied.effects.isEmpty)
+        #expect(denied.reply.catalog == nil)
+        #expect(l.store.profiles[0].catalog.blockedDomains.isEmpty)
+
+        let ok = l.handle(.setCatalog(changed()), client: admin, session: &s, at: t0)
+        #expect(ok.reply.error == nil)
+        #expect(ok.effects == [.save, .reapply])
+        #expect(ok.reply.catalog?.blockedDomains == ["tiktok.com"])
+    }
+
+    @Test func statusIsOpenButHidesSettingsFromLockedClients() {
+        var l = logic(password: "secret")
+        var s = ServiceSession()
+        let r = l.handle(.status, client: child, session: &s, at: t0).reply
+        #expect(r.error == nil)
+        #expect(r.hasPassword)
+        #expect(!r.canModify)
+        #expect(r.catalog == nil)
+        #expect(r.profileName == "Ce Mac")
+    }
+
+    @Test func passwordLocksEveryoneUntilTypedOnThatConnection() {
+        var l = logic(password: "secret")
+        var parent = ServiceSession(), other = ServiceSession()
+        // Verrouillé : même un administrateur ne modifie rien.
+        #expect(l.handle(.setCatalog(changed()), client: admin, session: &parent, at: t0).reply.error == .locked)
+        #expect(l.handle(.unlock(password: "Secret"), client: child, session: &parent, at: t0).reply.error == .wrongPassword)
+        #expect(l.handle(.setCatalog(changed()), client: child, session: &parent, at: t0).reply.error == .locked)
+        // Bon mot de passe, saisi depuis le compte de l'enfant (« Mode parent ») : cette connexion peut modifier.
+        let unlocked = l.handle(.unlock(password: "secret"), client: child, session: &parent, at: t0).reply
+        #expect(unlocked.error == nil)
+        #expect(unlocked.canModify)
+        #expect(l.handle(.setCatalog(changed()), client: child, session: &parent, at: t0).effects == [.save, .reapply])
+        // Une autre connexion reste verrouillée.
+        #expect(l.handle(.setCatalog(.default), client: child, session: &other, at: t0).reply.error == .locked)
+        #expect(l.store.profiles[0].catalog.blockedDomains == ["tiktok.com"])
+    }
+
+    @Test func unlockExpiresAndLockRelocks() {
+        var l = logic(password: "secret")
+        var s = ServiceSession()
+        _ = l.handle(.unlock(password: "secret"), client: child, session: &s, at: t0)
+        let later = t0.addingTimeInterval(ParentLock.unlockDuration + 1)
+        #expect(l.handle(.setCatalog(changed()), client: child, session: &s, at: later).reply.error == .locked)
+        _ = l.handle(.unlock(password: "secret"), client: child, session: &s, at: later)
+        #expect(l.handle(.lock, client: child, session: &s, at: later).reply.canModify == false)
+        #expect(l.handle(.setCatalog(changed()), client: child, session: &s, at: later).reply.error == .locked)
+    }
+
+    @Test func repeatedWrongPasswordsAreThrottledAcrossConnections() {
+        var l = logic(password: "secret")
+        for i in 0..<AttemptThrottle.freeAttempts {
+            var s = ServiceSession()   // nouvelle connexion à chaque essai
+            #expect(l.handle(.unlock(password: "faux\(i)"), client: child, session: &s, at: t0).reply.error == .wrongPassword)
+        }
+        var s = ServiceSession()
+        // Même le bon mot de passe est refusé pendant l'attente.
+        let blocked = l.handle(.unlock(password: "secret"), client: child, session: &s, at: t0.addingTimeInterval(5)).reply
+        #expect(blocked.error == .throttled)
+        #expect(blocked.retryAfter == t0.addingTimeInterval(AttemptThrottle.baseDelay))
+        #expect(!blocked.canModify)
+        // Après l'attente : le bon mot de passe passe et remet le compteur à zéro.
+        let after = t0.addingTimeInterval(AttemptThrottle.baseDelay + 1)
+        #expect(l.handle(.unlock(password: "secret"), client: child, session: &s, at: after).reply.error == nil)
+        #expect(l.throttle.failures == 0)
+    }
+
+    @Test func throttleDelayDoublesUpToTheMaximum() {
+        var t = AttemptThrottle()
+        for _ in 0..<AttemptThrottle.freeAttempts - 1 { t.recordFailure(at: t0) }
+        #expect(t.canTry(at: t0))
+        t.recordFailure(at: t0)
+        #expect(t.blockedUntil == t0.addingTimeInterval(30))
+        t.recordFailure(at: t0)
+        #expect(t.blockedUntil == t0.addingTimeInterval(60))
+        for _ in 0..<20 { t.recordFailure(at: t0) }
+        #expect(t.blockedUntil == t0.addingTimeInterval(AttemptThrottle.maxDelay))
+    }
+
+    @Test func settingAndRemovingThePassword() {
+        var l = logic()
+        var s = ServiceSession(), childSession = ServiceSession()
+        // Un enfant ne peut pas poser son propre mot de passe sur un Mac pas encore protégé.
+        #expect(l.handle(.setPassword("pirate"), client: child, session: &childSession, at: t0).reply.error == .adminOnly)
+        #expect(l.store.parentPassword == nil)
+
+        let set = l.handle(.setPassword("  nouveau  "), client: admin, session: &s, at: t0)
+        #expect(set.effects == [.save])
+        #expect(l.store.parentPassword?.verify("nouveau") == true)
+        #expect(set.reply.canModify)   // celui qui vient de le choisir reste déverrouillé
+
+        var c = Catalog.default
+        c.blockWhenClosed = true
+        _ = l.handle(.setCatalog(c), client: admin, session: &s, at: t0)
+        let removed = l.handle(.setPassword(nil), client: admin, session: &s, at: t0)
+        #expect(removed.effects == [.save, .reapply])
+        #expect(l.store.parentPassword == nil)
+        #expect(l.store.profiles[0].catalog.blockWhenClosed == false)
+    }
+
+    @Test func takingOverTheProxyIsForAdminsOnly() {
+        var l = logic(password: "secret")
+        var s = ServiceSession()
+        _ = l.handle(.unlock(password: "secret"), client: child, session: &s, at: t0)
+        #expect(l.handle(.setTakeover(true), client: child, session: &s, at: t0).reply.error == .adminOnly)
+        var locked = ServiceSession()
+        #expect(l.handle(.setTakeover(true), client: admin, session: &locked, at: t0).reply.error == .locked)
+        #expect(l.handle(.setTakeover(true), client: admin, session: &s, at: t0).effects == [.save, .proxy])
+        #expect(l.store.takesOverSystemProxy)
+        // Déjà pris en charge : « Configurer » remet le proxy tout de suite, sans rien enregistrer.
+        #expect(l.handle(.setTakeover(true), client: admin, session: &s, at: t0).effects == [.proxy])
+        #expect(l.handle(.setTakeover(false), client: admin, session: &s, at: t0).effects == [.save, .proxy])
+        #expect(l.handle(.setTakeover(false), client: admin, session: &s, at: t0).effects.isEmpty)
+    }
+
+    @Test func parentOnlyActionsNeedThePasswordOrAnAdmin() {
+        let guarded: [(ServiceRequest, ServiceLogic.Effect)] = [
+            (.restartPrivoxy, .restartPrivoxy), (.setFirefoxLock(true), .firefox(true)), (.setFirefoxLock(false), .firefox(false)),
+            (.clearBlockLog, .clearLog), (.blockLog(limit: 20), .attachLog(limit: 20)), (.monitor, .attachMonitor)]
+        // Sans mot de passe : réservé à un administrateur.
+        var open = logic()
+        for (request, effect) in guarded {
+            var s = ServiceSession()
+            let denied = open.handle(request, client: child, session: &s, at: t0)
+            #expect(denied.reply.error == .adminOnly)
+            #expect(denied.effects.isEmpty)
+            #expect(open.handle(request, client: admin, session: &s, at: t0).effects == [effect])
+        }
+        // Avec mot de passe : verrouillé pour tous, puis ouvert à la connexion qui l'a saisi.
+        var l = logic(password: "secret")
+        for (request, effect) in guarded {
+            var s = ServiceSession()
+            #expect(l.handle(request, client: child, session: &s, at: t0).reply.error == .locked)
+            // Les compteurs ne sont pas un historique : un administrateur les lit même verrouillé.
+            let lockedAdmin = l.handle(request, client: admin, session: &s, at: t0)
+            if request == .monitor { #expect(lockedAdmin.effects == [.attachMonitor]) } else { #expect(lockedAdmin.reply.error == .locked) }
+            _ = l.handle(.unlock(password: "secret"), client: child, session: &s, at: t0)
+            #expect(l.handle(request, client: child, session: &s, at: t0).effects == [effect])
+        }
+    }
+
+    @Test func aLockedAdminReadsTheSettingsButCannotChangeThem() {
+        var l = logic(password: "secret")
+        var s = ServiceSession()
+        let seen = l.handle(.status, client: admin, session: &s, at: t0).reply
+        #expect(!seen.canModify)
+        #expect(seen.catalog == Catalog.default)
+        #expect(l.handle(.status, client: child, session: &s, at: t0).reply.catalog == nil)
+        let denied = l.handle(.setCatalog(changed()), client: admin, session: &s, at: t0)
+        #expect(denied.reply.error == .locked)
+        #expect(denied.effects.isEmpty)
+        #expect(l.store.profiles[0].catalog.blockedDomains.isEmpty)
+    }
+
+    @Test func rootAlwaysPassesForTheForgottenPassword() {
+        let root = ServiceClientInfo(uid: 0, isAdmin: true)
+        var l = logic(password: "secret")
+        var s = ServiceSession()
+        #expect(l.handle(.status, client: root, session: &s, at: t0).reply.canModify)
+        let removed = l.handle(.setPassword(nil), client: root, session: &s, at: t0)
+        #expect(removed.reply.error == nil)
+        #expect(removed.effects == [.save, .reapply])
+        #expect(l.store.parentPassword == nil)
+    }
+
+    @Test func legacySettingsAreImportedOnceBeforeTheTakeover() {
+        var legacy = changed()
+        legacy.parentPassword = PasswordHash.make("ancien", iterations: 1000)
+        // Compte standard : jamais. Administrateur sans mot de passe dans le service : oui.
+        var l = logic()
+        var s = ServiceSession()
+        #expect(l.handle(.importLegacy(legacy), client: child, session: &s, at: t0).reply.error == .adminOnly)
+        let done = l.handle(.importLegacy(legacy), client: admin, session: &s, at: t0)
+        #expect(done.reply.error == nil)
+        #expect(done.effects == [.save, .reapply])
+        #expect(l.store.profiles[0].catalog.blockedDomains == ["tiktok.com"])
+        #expect(l.store.profiles[0].catalog.parentPassword == nil)   // le mot de passe vit dans le service, pas dans le profil
+        // Le mot de passe du compte est repris, et celui qui a lancé la reprise reste déverrouillé.
+        #expect(l.store.parentPassword?.verify("ancien") == true)
+        #expect(done.reply.hasPassword && done.reply.canModify)
+        var other = ServiceSession()
+        #expect(!l.handle(.status, client: admin, session: &other, at: t0).reply.canModify)
+
+        // Un mot de passe existe déjà dans le service : il faut le saisir, et il n'est pas remplacé.
+        var guarded = logic(password: "secret")
+        var g = ServiceSession()
+        #expect(guarded.handle(.importLegacy(legacy), client: admin, session: &g, at: t0).reply.error == .locked)
+        _ = guarded.handle(.unlock(password: "secret"), client: admin, session: &g, at: t0)
+        #expect(guarded.handle(.importLegacy(legacy), client: admin, session: &g, at: t0).reply.error == nil)
+        #expect(guarded.store.parentPassword?.verify("secret") == true)
+
+        // Une fois que le service gère le proxy du Mac, ses réglages font foi.
+        var taken = logic()
+        var t = ServiceSession()
+        _ = taken.handle(.setTakeover(true), client: admin, session: &t, at: t0)
+        let refused = taken.handle(.importLegacy(legacy), client: admin, session: &t, at: t0)
+        #expect(refused.reply.error == .invalid)
+        #expect(refused.effects.isEmpty)
+        #expect(taken.store.profiles[0].catalog.blockedDomains.isEmpty)
+    }
+
+    @Test func uninstallIsForAnUnlockedAdmin() {
+        var l = logic(password: "secret")
+        var s = ServiceSession()
+        #expect(l.handle(.uninstall, client: admin, session: &s, at: t0).reply.error == .locked)
+        _ = l.handle(.unlock(password: "secret"), client: child, session: &s, at: t0)
+        #expect(l.handle(.uninstall, client: child, session: &s, at: t0).reply.error == .adminOnly)
+        #expect(l.handle(.uninstall, client: admin, session: &s, at: t0).effects == [.uninstall])
+        var open = logic()
+        var o = ServiceSession()
+        #expect(open.handle(.uninstall, client: child, session: &o, at: t0).reply.error == .adminOnly)
+        #expect(open.handle(.uninstall, client: admin, session: &o, at: t0).effects == [.uninstall])
+    }
+
+    @Test func blockLogSizeIsBounded() {
+        var l = logic()
+        var s = ServiceSession()
+        #expect(l.handle(.blockLog(limit: 1_000_000), client: admin, session: &s, at: t0).effects == [.attachLog(limit: ServiceLogic.maxLogEntries)])
+        #expect(l.handle(.blockLog(limit: -5), client: admin, session: &s, at: t0).effects == [.attachLog(limit: 1)])
+    }
+
+    @Test func anyoneMayRefreshTheListsButNotInARow() {
+        var l = logic(password: "secret")
+        var s = ServiceSession()
+        #expect(l.handle(.refreshLists, client: child, session: &s, at: t0).effects == [.refreshLists])
+        // Une autre connexion, 10 s plus tard : trop tôt.
+        var other = ServiceSession()
+        let again = l.handle(.refreshLists, client: admin, session: &other, at: t0.addingTimeInterval(10))
+        #expect(again.reply.error == .tooSoon)
+        #expect(again.reply.retryAfter == t0.addingTimeInterval(ServiceLogic.refreshInterval))
+        #expect(again.effects.isEmpty)
+        #expect(l.handle(.refreshLists, client: child, session: &s, at: t0.addingTimeInterval(61)).effects == [.refreshLists])
+    }
+
+    @Test func firefoxRuleIsWrittenAndRemovedWithoutTouchingOtherRules() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("yamoxy-ff-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let domain = dir.appendingPathComponent("org.example.firefoxtest").path
+        // Une règle du parent, déjà là.
+        try PropertyListSerialization.data(fromPropertyList: ["EnterprisePoliciesEnabled": true, "DisableTelemetry": true], format: .xml, options: 0)
+            .write(to: URL(fileURLWithPath: domain + ".plist"))
+        #expect(FirefoxPolicy.setDirect(true, domain: domain) == nil)
+        var prefs = FirefoxPolicy.readFile(domain)
+        #expect(FirefoxPolicy.isInstalled(prefs))
+        #expect(prefs["DisableTelemetry"] as? Bool == true)
+        #expect(FirefoxPolicy.setDirect(false, domain: domain) == nil)
+        prefs = FirefoxPolicy.readFile(domain)
+        #expect(!FirefoxPolicy.isInstalled(prefs))
+        #expect(prefs["DisableTelemetry"] as? Bool == true)
+        #expect(FirefoxPolicy.setDirect(false, domain: domain) == nil)   // déjà retirée : rien à faire
+    }
+
+    @Test func requestsAndRepliesSurviveTheWire() throws {
+        let requests: [ServiceRequest] = [.status, .unlock(password: "é🙂"), .lock, .setCatalog(changed()), .setPassword(nil), .setTakeover(true),
+                                          .refreshLists, .restartPrivoxy, .setFirefoxLock(true), .blockLog(limit: 50), .clearBlockLog, .monitor]
+        for r in requests {
+            let data = try ServiceReply.encoder.encode(r)
+            #expect(try ServiceReply.decoder.decode(ServiceRequest.self, from: data) == r)
+        }
+        var l = logic()
+        var s = ServiceSession()
+        var reply = l.handle(.status, client: admin, session: &s, at: t0).reply
+        reply.blocks = [BlockLog.Entry(date: t0, target: "https://exemple.org/page", host: "exemple.org")]
+        reply.monitor = ServiceMonitor(counters: Monitor.Counters(requests: 120, blocked: 7, since: t0), lists: KidSafeStatus())
+        let data = try ServiceReply.encoder.encode(reply)
+        #expect(try ServiceReply.decoder.decode(ServiceReply.self, from: data) == reply)
+    }
+}
+
+/// Relance de l'app quand elle a été mise à jour depuis un autre compte.
+@Suite struct AppVersionWatchTests {
+    @Test func sameVersionNeverRelaunches() {
+        var w = AppVersionWatch(running: "0.10.0|0.10.0")
+        for _ in 0..<3 { let r = w.observe(disk: "0.10.0|0.10.0"); #expect(!r) }
+    }
+
+    @Test func newVersionMustBeSeenTwiceInARow() {
+        var w = AppVersionWatch(running: "0.9.5|0.9.5")
+        do { let r = w.observe(disk: "0.10.0|0.10.0"); #expect(!r) }
+        do { let r = w.observe(disk: "0.10.0|0.10.0"); #expect(r) }
+    }
+
+    @Test func appMissingOrChangingAgainStartsOver() {
+        var w = AppVersionWatch(running: "0.9.5|0.9.5")
+        do { let r = w.observe(disk: "0.10.0|0.10.0"); #expect(!r) }
+        do { let r = w.observe(disk: nil); #expect(!r) }                 // app en cours de remplacement
+        do { let r = w.observe(disk: "0.10.0|0.10.0"); #expect(!r) }
+        do { let r = w.observe(disk: "0.10.1|0.10.1"); #expect(!r) }     // encore remplacée entre-temps
+        do { let r = w.observe(disk: "0.10.1|0.10.1"); #expect(r) }
+        // Revenue à la version qui tourne : plus rien à faire.
+        var back = AppVersionWatch(running: "0.9.5|0.9.5")
+        do { let r = back.observe(disk: "0.10.0|0.10.0"); #expect(!r) }
+        do { let r = back.observe(disk: "0.9.5|0.9.5"); #expect(!r) }
+        do { let r = back.observe(disk: "0.10.0|0.10.0"); #expect(!r) }
+    }
+
+    @Test func readsTheVersionFromDiskAndChecksTheExecutable() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("yamoxy-watch-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = dir.appendingPathComponent("Yamoxy.app")
+        #expect(AppVersionWatch.diskVersion(of: app) == nil)
+        try FileManager.default.createDirectory(at: app.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
+        let plist = app.appendingPathComponent("Contents/Info.plist")
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleShortVersionString": "0.10.0", "CFBundleVersion": "42"],
+                                           format: .xml, options: 0).write(to: plist)
+        #expect(AppVersionWatch.diskVersion(of: app) == "0.10.0|42")
+        #expect(AppVersionWatch.identity(version: "0.10.0", build: "42") == "0.10.0|42")
+        // Info.plist présent mais exécutable pas encore copié : pas lançable.
+        #expect(!AppVersionWatch.isLaunchable(app, expectedTeam: nil))
+        let exe = app.appendingPathComponent("Contents/MacOS/Yamoxy")
+        FileManager.default.createFile(atPath: exe.path, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
+        #expect(AppVersionWatch.isLaunchable(app, expectedTeam: nil))
+        // Une équipe est attendue, l'app n'est pas signée : refusée.
+        #expect(!AppVersionWatch.isLaunchable(app, expectedTeam: "SQMFQLF33A"))
+        try Data("abîmé".utf8).write(to: plist)
+        #expect(AppVersionWatch.diskVersion(of: app) == nil)
+    }
+
+    @Test func relaunchCommandWaitsForTheOldProcessAndQuotesThePath() {
+        let cmd = AppVersionWatch.relaunchCommand(app: URL(fileURLWithPath: "/Applications/Yam'oxy.app"), pid: 4242,
+                                                  env: ["KIDSAFE_LANG": "fr"])
+        #expect(cmd.contains("kill -0 4242"))
+        #expect(cmd.hasSuffix("/usr/bin/open --env 'KIDSAFE_LANG=fr' '/Applications/Yam'\\''oxy.app'"))
+    }
+}
+
+/// Rôle de l'app dans un compte et état de la protection rapporté par le service (0.10).
+@Suite struct ServiceRoleTests {
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func reply(_ change: (inout YamoxyService.Status) -> Void = { _ in }) -> ServiceReply {
+        var s = YamoxyService.Status(version: "0.10.0", pid: 1, startedAt: t0, updatedAt: t0, port: 8128, privoxyListening: true,
+                                     privoxyRestarts: 0, profileName: "Ce Mac", filteringEnabled: true, listsAppliedAt: t0,
+                                     takesOverSystemProxy: true, systemProxyOK: true, lastError: nil)
+        change(&s)
+        return ServiceReply(error: nil, hasPassword: true, canModify: false, retryAfter: nil, profileName: "Ce Mac", catalog: nil, status: s)
+    }
+
+    @Test func roleDependsOnTheServiceAndTheAccount() {
+        #expect(YamoxyService.role(serviceInstalled: false, isAdmin: false) == .legacy)
+        #expect(YamoxyService.role(serviceInstalled: false, isAdmin: true) == .legacy)
+        #expect(YamoxyService.role(serviceInstalled: true, isAdmin: true) == .parent)
+        #expect(YamoxyService.role(serviceInstalled: true, isAdmin: false) == .child)
+        #expect(YamoxyService.role(serviceInstalled: true, isAdmin: false, override: "legacy") == .legacy)
+        #expect(YamoxyService.role(serviceInstalled: false, isAdmin: true, override: "child") == .child)
+        #expect(YamoxyService.role(serviceInstalled: true, isAdmin: false, override: "n'importe quoi") == .child)
+    }
+
+    @Test func rootIsAnAdminAndNobodyIsNot() {
+        #expect(YamoxyService.isAdmin(uid: 0))
+        if let nobody = getpwnam("nobody") { #expect(!YamoxyService.isAdmin(uid: nobody.pointee.pw_uid)) }
+    }
+
+    @Test func theOldFilterBecomesARelayToTheService() {
+        let config = "confdir /x\nactionsfile default.action\nforward .corp.example proxy.corp:3128\nactionsfile user.action\nlisten-address 127.0.0.1:8128\n"
+        var options = PrivoxyConfigEditor.Options()
+        options.active = false
+        options.forwardTo = 8199
+        let relay = PrivoxyConfigEditor.apply(actionFiles: [], to: config, options: options)
+        // Tout part vers le filtre du service, lui-même ne filtre plus, et l'ancienne règle de transfert est neutralisée.
+        #expect(relay.contains("forward / 127.0.0.1:8199"))
+        #expect(relay.contains("toggle 0"))
+        #expect(!relay.split(separator: "\n").contains("forward .corp.example proxy.corp:3128"))
+        #expect(relay.contains("listen-address 127.0.0.1:8128"))
+        #expect(PrivoxyConfigEditor.forwardPort(in: relay) == 8199)
+        // Retour à la 0.9 : la config d'origine revient telle quelle, et une config normale n'est pas un relais.
+        #expect(PrivoxyConfigEditor.remove(from: relay) == config)
+        #expect(PrivoxyConfigEditor.forwardPort(in: config) == nil)
+        #expect(PrivoxyConfigEditor.forwardPort(in: PrivoxyConfigEditor.apply(actionFiles: ["a.action"], to: config)) == nil)
+    }
+
+    @Test func theServiceKeepsARelayButStopsOtherOldFilters() {
+        let now = Date()
+        let app = "/Applications/Yamoxy.app/Contents/MacOS/Yamoxy"
+        func privoxy(_ pid: Int32, _ uid: UInt32, _ user: String) -> SessionCleanup.Proc {
+            .init(pid: pid, uid: uid, started: now.addingTimeInterval(-3600),
+                  command: "/Users/\(user)/Library/Application Support/Yamoxy/privoxy/bin/privoxy --no-daemon /Users/\(user)/Library/Application Support/Yamoxy/privoxy/config")
+        }
+        let parent = privoxy(100, 501, "camille"), child = privoxy(200, 502, "lou")
+        #expect(SessionCleanup.legacyConfig(of: parent) == "/Users/camille/Library/Application Support/Yamoxy/privoxy/config")
+        #expect(SessionCleanup.legacyConfig(of: .init(pid: 1, uid: 0, started: now, command: "/usr/sbin/cupsd -l")) == nil)
+        let plan = SessionCleanup.plan([parent, child], appExecutable: app, replacedAt: now.addingTimeInterval(-7200), now: now,
+                                       takeover: true, ownConfig: "/Library/Application Support/Yamoxy/privoxy/config", keep: [100])
+        #expect(plan.stop.map(\.pid) == [200])
+    }
+
+    @Test func aChildIsProtectedWhenAnotherAccountStillFilters() {
+        // Service installé sans le proxy du Mac (avant la reprise) : le Yamoxy 0.9 du parent filtre encore tout le Mac.
+        let e = SystemStatus.Endpoint(host: "127.0.0.1", port: 8128)
+        let noProxy = reply { $0.systemProxyOK = false; $0.takesOverSystemProxy = false }
+        let parent = ProxyOwner(owner: .otherAccount("parent"), endpoint: e, filtering: true)
+        #expect(ServiceProtection.evaluate(noProxy, reachable: true, legacy: parent, at: t0) == .protectedByAccount("parent"))
+        #expect(ServiceProtection.evaluate(noProxy, reachable: true, legacy: parent, at: t0).isProtected)
+        #expect(ServiceProtection.evaluate(nil, reachable: false, legacy: parent, at: t0) == .protectedByAccount("parent"))
+        // Ce compte-là en pause, un Privoxy inconnu, ou rien : toujours un problème.
+        for other in [ProxyOwner(owner: .otherAccount("parent"), endpoint: e, filtering: false),
+                      ProxyOwner(owner: .otherAccount("parent"), endpoint: e, filtering: nil),
+                      ProxyOwner(owner: .otherPrivoxy, endpoint: e, filtering: true),
+                      ProxyOwner(owner: .unknown, endpoint: e, filtering: nil)] {
+            #expect(ServiceProtection.evaluate(noProxy, reachable: true, legacy: other, at: t0) == .problem(.proxyNotSet))
+        }
+        #expect(ServiceProtection.evaluate(noProxy, reachable: true, legacy: nil, at: t0) == .problem(.proxyNotSet))
+        // Le service protège, est en pause ou désactivé : c'est lui qui compte, pas l'autre compte.
+        #expect(ServiceProtection.evaluate(reply(), reachable: true, legacy: parent, at: t0) == .protected)
+        #expect(ServiceProtection.evaluate(reply { $0.filteringEnabled = false }, reachable: true, legacy: parent, at: t0) == .off)
+    }
+
+    @Test func protectionStates() {
+        #expect(ServiceProtection.evaluate(reply(), reachable: true, at: t0) == .protected)
+        #expect(ServiceProtection.evaluate(reply(), reachable: true, at: t0).isProtected)
+        #expect(ServiceProtection.evaluate(nil, reachable: true, at: t0) == .problem(.unreachable))
+        #expect(ServiceProtection.evaluate(reply(), reachable: false, at: t0) == .problem(.unreachable))
+        #expect(ServiceProtection.evaluate(reply { $0.privoxyListening = false }, reachable: true, at: t0) == .problem(.privoxyDown))
+        #expect(ServiceProtection.evaluate(reply { $0.systemProxyOK = false }, reachable: true, at: t0) == .problem(.proxyNotSet))
+        let until = t0.addingTimeInterval(300)
+        #expect(ServiceProtection.evaluate(reply { $0.filteringEnabled = false; $0.pausedUntil = until }, reachable: true, at: t0) == .paused(until: until))
+        // Pause dépassée mais pas encore reprise par le service, ou désactivation sans date : « désactivé ».
+        #expect(ServiceProtection.evaluate(reply { $0.filteringEnabled = false; $0.pausedUntil = until }, reachable: true, at: until.addingTimeInterval(1)) == .off)
+        #expect(ServiceProtection.evaluate(reply { $0.filteringEnabled = false }, reachable: true, at: t0) == .off)
+        // Proxy absent : rien n'est filtré, même si le filtrage est « activé » ou en pause.
+        #expect(ServiceProtection.evaluate(reply { $0.systemProxyOK = false; $0.filteringEnabled = false }, reachable: true, at: t0) == .problem(.proxyNotSet))
+        #expect(!ServiceProtection.evaluate(reply { $0.filteringEnabled = false }, reachable: true, at: t0).isProtected)
+    }
+
+    @Test func allowingASiteFromParentMode() {
+        var c = Catalog.default
+        c.blockedDomains = ["exemple.org", "autre.ch"]
+        #expect(c.allow(userInput: " https://www.Exemple.org/page ") == "www.exemple.org")
+        #expect(c.allow(userInput: "exemple.org") == "exemple.org")
+        #expect(c.allowlist.filter { $0 == "exemple.org" }.count == 1)
+        #expect(c.blockedDomains == ["autre.ch"])
+        _ = c.allow(userInput: "exemple.org")
+        #expect(c.allowlist.filter { $0 == "exemple.org" }.count == 1)
+        let before = c
+        #expect(c.allow(userInput: "pas une adresse") == nil)
+        #expect(c == before)
+    }
+}
+
+/// Ménage du service dans les sessions ouvertes : anciennes apps à relancer, Privoxy de la 0.9 à arrêter.
+@Suite struct SessionCleanupTests {
+    private let app = "/Applications/Yamoxy.app/Contents/MacOS/Yamoxy"
+    private let own = "/Library/Application Support/Yamoxy/privoxy/config"
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    private func userPrivoxy(_ user: String) -> String {
+        "/Users/\(user)/Library/Application Support/Yamoxy/privoxy/bin/privoxy --no-daemon /Users/\(user)/Library/Application Support/Yamoxy/privoxy/config"
+    }
+
+    @Test func parsesPsLines() {
+        let ps = """
+          13333   502 Sat Dec 19 18:49:22 2026     /Users/Shared/Yamoxy-0.10-test.app/Contents/MacOS/Yamoxy
+          13251 4294967294 Sat Dec 19 18:49:05 2026 /Library/Application Support/Yamoxy/privoxy/bin/privoxy --no-daemon --user nobody /Library/Application Support/Yamoxy/privoxy/config
+              1     0 Tue Dec  1 08:00:00 2026 /sbin/launchd
+        ligne illisible
+        """
+        let procs = SessionCleanup.parse(ps)
+        #expect(procs.count == 3)
+        #expect(procs[0].pid == 13333 && procs[0].uid == 502)
+        #expect(procs[0].command == "/Users/Shared/Yamoxy-0.10-test.app/Contents/MacOS/Yamoxy")
+        #expect(procs[1].uid == 4_294_967_294)
+        #expect(procs[1].command.hasSuffix(" /Library/Application Support/Yamoxy/privoxy/config"))
+        #expect(Calendar.current.component(.day, from: procs[2].started) == 1)
+        #expect(Calendar.current.component(.minute, from: procs[0].started) == 49)
+    }
+
+    @Test func outdatedAppsAreRelaunchedOnceAfterTheGracePeriod() {
+        let old = SessionCleanup.Proc(pid: 10, uid: 502, started: t0.addingTimeInterval(-3600), command: app)
+        let fresh = SessionCleanup.Proc(pid: 11, uid: 503, started: t0.addingTimeInterval(30), command: app)
+        let other = SessionCleanup.Proc(pid: 12, uid: 504, started: t0.addingTimeInterval(-3600), command: "/Users/Shared/Copie.app/Contents/MacOS/Yamoxy")
+        let root = SessionCleanup.Proc(pid: 13, uid: 0, started: t0.addingTimeInterval(-3600), command: app)
+        let all = [old, fresh, other, root]
+        func plan(after s: TimeInterval, handled: Set<Int32> = []) -> SessionCleanup.Plan {
+            SessionCleanup.plan(all, appExecutable: app, replacedAt: t0, now: t0.addingTimeInterval(s), takeover: false, ownConfig: own, handled: handled)
+        }
+        #expect(plan(after: 60).relaunch.isEmpty)            // l'app récente se relance toute seule : on lui laisse le temps
+        #expect(plan(after: 121).relaunch == [old])          // ni l'app à jour, ni une autre copie, ni root
+        #expect(plan(after: 500, handled: [10]).isEmpty)     // une seule tentative par processus
+        #expect(SessionCleanup.relaunchCommand(uid: 502, app: "/Applications/Yamoxy.app")
+                == ["/bin/launchctl", "asuser", "502", "/usr/bin/sudo", "-u", "#502", "/usr/bin/open", "-n", "/Applications/Yamoxy.app"])
+    }
+
+    @Test func leftoverAccountPrivoxysStopOnlyOnceTheServiceFiltersAndNoOldAppWatchesThem() {
+        let service = SessionCleanup.Proc(pid: 1, uid: 4_294_967_294, started: t0,
+                                          command: "/Library/Application Support/Yamoxy/privoxy/bin/privoxy --no-daemon --user nobody \(own)")
+        let lea = SessionCleanup.Proc(pid: 2, uid: 502, started: t0.addingTimeInterval(-100), command: userPrivoxy("lea"))
+        let tom = SessionCleanup.Proc(pid: 3, uid: 503, started: t0.addingTimeInterval(-100), command: userPrivoxy("tom"))
+        let tomOldApp = SessionCleanup.Proc(pid: 4, uid: 503, started: t0.addingTimeInterval(-100), command: app)
+        let leaNewApp = SessionCleanup.Proc(pid: 5, uid: 502, started: t0.addingTimeInterval(10), command: app)
+        let all = [service, lea, tom, tomOldApp, leaNewApp]
+        func plan(takeover: Bool, _ procs: [SessionCleanup.Proc]) -> SessionCleanup.Plan {
+            SessionCleanup.plan(procs, appExecutable: app, replacedAt: t0, now: t0.addingTimeInterval(20), takeover: takeover, ownConfig: own)
+        }
+        #expect(plan(takeover: false, all).stop.isEmpty)     // les comptes filtrent encore eux-mêmes
+        #expect(plan(takeover: true, all).stop == [lea])     // jamais celui du service ; celui de Tom attend la relance de son app
+        #expect(plan(takeover: true, [service, tom]).stop == [tom])   // plus d'app dans ce compte : Privoxy orphelin
+    }
+}

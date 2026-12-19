@@ -10,12 +10,14 @@ let package = Package(
         .executable(name: "yamoxy-blocklist", targets: ["kidsafe-blocklist"]),
         .executable(name: "Yamoxy", targets: ["KidSafeApp"]),
         .executable(name: "YamoxyUninstaller", targets: ["KidSafeUninstaller"]),
+        .executable(name: "YamoxyService", targets: ["YamoxyService"]),
     ],
     targets: [
         .target(name: "KidSafeCore", resources: [.process("Resources")]),
         .executableTarget(name: "kidsafe-blocklist", dependencies: ["KidSafeCore"]),
         .executableTarget(name: "KidSafeApp", dependencies: ["KidSafeCore"]),
         .executableTarget(name: "KidSafeUninstaller", dependencies: ["KidSafeCore"]),
+        .executableTarget(name: "YamoxyService", dependencies: ["KidSafeCore"]),
         .testTarget(name: "KidSafeCoreTests", dependencies: ["KidSafeCore"]),
     ]
 )

@@ -32,7 +32,7 @@ public enum AdminShell {
 /// elle vaut pour tous les comptes et toutes les copies de Firefox, sans modifier l'app (sa signature reste intacte).
 public enum FirefoxPolicy {
     public static let bundleID = "org.mozilla.firefox"
-    static let domainPath = "/Library/Preferences/org.mozilla.firefox"
+    public static let domainPath = "/Library/Preferences/org.mozilla.firefox"
     static let enableKey = "EnterprisePoliciesEnabled"
     static let proxyKey = "Proxy"
     static var proxyRule: [String: Any] { ["Mode": "system", "Locked": true] }
@@ -54,7 +54,15 @@ public enum FirefoxPolicy {
     public static func remove(prompt: String) -> String? {
         let prefs = read()
         guard prefs[proxyKey] != nil else { return nil }
-        return write(removed(prefs), prompt: prompt)
+        return unset(remaining: removed(prefs), prompt: prompt, domain: domainPath)
+    }
+
+    /// Retire la règle. `defaults import` ajoute des clés mais n'en retire jamais : s'il reste d'autres
+    /// règles du parent, on supprime seulement la clé de Yamoxy ; sinon tout le domaine.
+    private static func unset(remaining: [String: Any], prompt: String?, domain: String) -> String? {
+        let err = run(["/usr/bin/defaults", "delete", domain] + (remaining.isEmpty ? [] : [proxyKey]), prompt: prompt)
+        CFPreferencesSynchronize(bundleID as CFString, kCFPreferencesAnyUser, kCFPreferencesAnyHost)
+        return err
     }
 
     static func merged(_ prefs: [String: Any]) -> [String: Any] {
@@ -81,16 +89,45 @@ public enum FirefoxPolicy {
         return values
     }
 
-    /// `defaults import` (ou `delete`) en administrateur : passe par cfprefsd, que Firefox lit au lancement.
-    private static func write(_ prefs: [String: Any], prompt: String) -> String? {
-        if prefs.isEmpty { return AdminShell.run([["/usr/bin/defaults", "delete", domainPath]], prompt: prompt) }
+    /// Pose (vrai) ou retire (faux) la règle sans fenêtre administrateur : pour le service système, qui
+    /// tourne déjà en root. `domain` : chemin du domaine de préférences (autre que celui de Firefox dans les tests).
+    public static func setDirect(_ on: Bool, domain: String = domainPath) -> String? {
+        let current = domain == domainPath ? read() : readFile(domain)
+        if on { return write(merged(current), prompt: nil, domain: domain) }
+        guard current[proxyKey] != nil else { return nil }
+        return unset(remaining: removed(current), prompt: nil, domain: domain)
+    }
+
+    /// Lecture directe du fichier d'un domaine (tests).
+    static func readFile(_ domain: String) -> [String: Any] {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: domain + ".plist")),
+              let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return [:] }
+        return dict
+    }
+
+    private static func run(_ command: [String], prompt: String?) -> String? {
+        if let prompt { return AdminShell.run([command], prompt: prompt) }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: command[0])
+        p.arguments = Array(command.dropFirst())
+        let err = Pipe(); p.standardError = err; p.standardOutput = Pipe()
+        do { try p.run() } catch { return "\(error)" }
+        let data = err.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return p.terminationStatus == 0 ? nil : String(decoding: data, as: UTF8.self)
+    }
+
+    /// `defaults import` (ou `delete`) : passe par cfprefsd, que Firefox lit au lancement. Avec `prompt`,
+    /// en demandant le mot de passe administrateur ; sans, directement (service root).
+    private static func write(_ prefs: [String: Any], prompt: String?, domain: String = domainPath) -> String? {
+        if prefs.isEmpty { return run(["/usr/bin/defaults", "delete", domain], prompt: prompt) }
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("yamoxy-firefox-\(UUID().uuidString).plist")
         defer { try? FileManager.default.removeItem(at: tmp) }
         do {
             let data = try PropertyListSerialization.data(fromPropertyList: prefs, format: .xml, options: 0)
             try data.write(to: tmp)
         } catch { return "\(error)" }
-        let err = AdminShell.run([["/usr/bin/defaults", "import", domainPath, tmp.path]], prompt: prompt)
+        let err = run(["/usr/bin/defaults", "import", domain, tmp.path], prompt: prompt)
         CFPreferencesSynchronize(bundleID as CFString, kCFPreferencesAnyUser, kCFPreferencesAnyHost)
         return err
     }

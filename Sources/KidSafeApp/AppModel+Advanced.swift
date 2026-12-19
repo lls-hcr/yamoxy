@@ -6,7 +6,7 @@ import KidSafeCore
 /// Toutes les actions passent par le mot de passe parent (requireUnlock / mutate).
 extension AppModel {
 
-    var confDir: URL? { installer?.confDir }
+    var confDir: URL? { viaService ? serviceConfDir : installer?.confDir }
     var currentPort: Int { endpoint?.port ?? catalog.advanced.port ?? BundledPrivoxy.port }
 
     // MARK: - Port
@@ -29,6 +29,7 @@ extension AppModel {
 
     /// Change le port : retire le proxy de l'ancien port, redémarre Privoxy, remet le proxy sur le nouveau.
     func changePort(_ raw: String) {
+        guard !viaService else { return }   // le service choisit le port (champ désactivé)
         guard let port = Int(raw.trimmingCharacters(in: .whitespaces)), (1024...65535).contains(port) else {
             lastError = L("adv.port.invalid"); return
         }
@@ -80,12 +81,14 @@ extension AppModel {
 
     /// Ferme l'éditeur une fois le délai passé (appelé toutes les 30 s).
     func closeExpiredEditor() {
+        guard !viaService else { return }   // le service le referme lui-même
         guard let until = catalog.advanced.editorUntil, until <= now else { return }
         mutate(locked: false, apply: false) { $0.advanced.editorUntil = nil }
         applyPrivoxyOptions()
     }
 
     func applyPrivoxyOptions() {
+        guard !viaService else { return }   // le service réapplique les options à chaque changement de réglages
         do { try installer?.updateOptions(PrivoxyConfigEditor.Options(catalog: catalog)) } catch { lastError = "\(error)" }
     }
 
@@ -100,7 +103,7 @@ extension AppModel {
 
     /// Sauvegarde user.action puis l'ouvre dans TextEdit.
     func editUserAction() {
-        guard requireUnlock(), let file = userAction, let backup = userActionBackup else { return }
+        guard !viaService, requireUnlock(), let file = userAction, let backup = userActionBackup else { return }
         try? FileManager.default.removeItem(at: backup)
         try? FileManager.default.copyItem(at: file, to: backup)
         editingUserAction = true
@@ -130,7 +133,8 @@ extension AppModel {
 
     // MARK: - Journal
 
-    var blockLogFile: URL? { confDir.map(BlockLog.logFile(confDir:)) }
+    /// Avec le service, le journal n'est lisible que par lui (historique de tous les comptes).
+    var blockLogFile: URL? { viaService ? nil : confDir.map(BlockLog.logFile(confDir:)) }
 
     func setLogBlocked(_ on: Bool) {
         guard mutate(apply: false, { $0.advanced.logBlocked = on }) else { return }
@@ -139,10 +143,15 @@ extension AppModel {
     }
 
     func reloadBlockLog() {
+        if viaService { serviceReloadBlockLog(); return }
         blockEntries = blockLogFile.map { BlockLog.recent($0) } ?? []
     }
 
     func clearBlockLog() {
+        if viaService {
+            if requireUnlock(), servicePush(.clearBlockLog) { blockEntries = [] }
+            return
+        }
         guard requireUnlock(), let f = blockLogFile else { return }
         BlockLog.clear(f)
         reloadBlockLog()
@@ -177,6 +186,7 @@ extension AppModel {
 
     /// Met à jour la liste d'exclusions du Mac si le filtre est actif.
     private func pushBypass() {
+        guard !viaService else { return }   // le service remet les exclusions lui-même
         SystemStatus.bypassDomains = catalog.advanced.bypassDomains
         guard systemProxyOK, let e = endpoint else { return }
         Task.detached { SystemStatus.setSystemProxy(e, enable: true, prompt: nil) }
@@ -195,7 +205,7 @@ extension AppModel {
 
     /// Remet les fichiers de Privoxy (dont user.action) à leur état d'origine ; listes et réglages conservés.
     func resetPrivoxyConfig() {
-        guard requireUnlock(), usesBundledPrivoxy else { return }
+        guard !viaService, requireUnlock(), usesBundledPrivoxy else { return }
         guard confirm(title: L("adv.reset.title"), message: L("adv.reset.message"), ok: L("adv.reset.ok"), style: .warning) else { return }
         do {
             installer = try BundledPrivoxy.reset(supportDir: engine.paths.supportDir, port: currentPort) ?? installer

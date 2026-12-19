@@ -134,6 +134,13 @@ public struct PrivoxyInstaller: Sendable {
         }
     }
 
+    /// Passage au service système : ce Privoxy devient un simple relais vers celui du service (voir `forwardTo`).
+    public func relay(to port: Int, options: PrivoxyConfigEditor.Options) throws {
+        var opts = options
+        opts.forwardTo = port
+        try pause(options: opts)
+    }
+
     /// Réapplique les options (éditeur, journal…) sans rien télécharger : même liste de fichiers,
     /// test de la config, retour arrière si Privoxy la refuse. Privoxy relit la config tout seul.
     public func updateOptions(_ options: PrivoxyConfigEditor.Options) throws {

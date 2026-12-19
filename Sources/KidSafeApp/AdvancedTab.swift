@@ -21,20 +21,21 @@ struct AdvancedTab: View {
                     HStack {
                         TextField("", text: $portEntry.text).frame(width: 80).multilineTextAlignment(.trailing)
                             .onSubmit { model.changePort(portEntry.text) }
+                            .disabled(model.viaService)
                         Button(L("adv.apply")) { model.changePort(portEntry.text) }
-                            .disabled(portEntry.text == String(model.currentPort) || model.advancedBusy)
+                            .disabled(portEntry.text == String(model.currentPort) || model.advancedBusy || model.viaService)
                         if model.advancedBusy { ProgressView().controlSize(.small) }
                     }
                 }
                 if let note = model.portNote { Text(note).font(.caption).foregroundStyle(.secondary) }
-                Text(L("adv.port.help")).font(.caption).foregroundStyle(.secondary)
+                Text(L(model.viaService ? "service.adv.help" : "adv.port.help")).font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button(L("adv.status")) { model.openPrivoxyPage("show-status") }
                     Button(L("adv.folder")) { model.openConfigFolder() }
                     Button(L("adv.restart")) { model.restartPrivoxyNow() }
                     Spacer()
                     Button(L("adv.reset"), role: .destructive) { model.resetPrivoxyConfig() }
-                        .disabled(!model.usesBundledPrivoxy)
+                        .disabled(!model.usesBundledPrivoxy || model.viaService)
                 }
             }
 
@@ -52,8 +53,8 @@ struct AdvancedTab: View {
                 Text(L("adv.editor.help")).font(.caption).foregroundStyle(.secondary)
             }
 
-            // Règles personnelles de Privoxy
-            Section(L("adv.userAction")) {
+            // Règles personnelles de Privoxy (avec le service, ses fichiers appartiennent au système)
+            if !model.viaService { Section(L("adv.userAction")) {
                 Text(L("adv.userAction.help")).font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button(L("adv.userAction.edit")) { model.editUserAction() }
@@ -61,7 +62,7 @@ struct AdvancedTab: View {
                         Button(L("adv.userAction.check")) { model.checkUserAction() }.keyboardShortcut(.defaultAction)
                     }
                 }
-            }
+            } }
 
             // Journal des sites bloqués
             Section(L("adv.log")) {
@@ -72,7 +73,7 @@ struct AdvancedTab: View {
                 }
                 if model.catalog.recordsBlocks {
                     HStack {
-                        Button(L("adv.log.open")) { model.openBlockLog() }
+                        if !model.viaService { Button(L("adv.log.open")) { model.openBlockLog() } }
                         Button(L("mon.menu") + "…") { model.openMonitor() }
                         Spacer()
                         Button(L("adv.log.clear")) { model.clearBlockLog() }
@@ -81,20 +82,21 @@ struct AdvancedTab: View {
                 Text(L("adv.log.help")).font(.caption).foregroundStyle(.secondary)
             }
 
-            // Domaines qui ne passent pas par le filtre
+            // Adresses qui ne passent pas par le filtre
             Section(L("adv.bypass")) {
                 Toggle(L("adv.localNetwork"), isOn: Binding(get: { model.catalog.advanced.localNetworkDirect },
                                                             set: { model.setLocalNetworkDirect($0) }))
                 Text(L("adv.localNetwork.help")).font(.caption).foregroundStyle(.secondary)
-                Text(L("adv.bypass.help")).font(.caption).foregroundStyle(.secondary)
+                // Autres adresses : le recours pour un VPN, un intranet ou une app qui supporte mal le proxy.
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L("adv.bypass.other"))
+                    Text(L("adv.bypass.help")).font(.caption).foregroundStyle(.secondary)
+                }
                 HStack {
                     TextField(L("adv.bypass.placeholder"), text: $bypassEntry.text)
                         .onSubmit { if model.addBypass(bypassEntry.text) { bypassEntry.text = "" } }
                     Button(L("app.add")) { if model.addBypass(bypassEntry.text) { bypassEntry.text = "" } }
                         .disabled(bypassEntry.text.isEmpty)
-                }
-                ForEach(AdvancedSettings.systemBypass, id: \.self) { d in
-                    HStack { Text(verbatim: d).foregroundStyle(.secondary); Spacer(); Text(L("adv.bypass.system")).font(.caption).foregroundStyle(.tertiary) }
                 }
                 ForEach(model.catalog.advanced.proxyBypass, id: \.self) { d in
                     HStack {
@@ -103,6 +105,8 @@ struct AdvancedTab: View {
                         Button { model.removeBypass(d) } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless)
                     }
                 }
+                Text(L("adv.bypass.always", AdvancedSettings.systemBypass.joined(separator: ", ")))
+                    .font(.caption).foregroundStyle(.tertiary)
             }
 
             // Plus tard : filtrer d'autres appareils (iPad, téléphone) via ce Mac

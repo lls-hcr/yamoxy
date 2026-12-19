@@ -102,7 +102,7 @@ struct ListsTab: View {
                         .multilineTextAlignment(.trailing)
                 }
                 Button(L("app.updateNow")) { model.refreshListsManually() }
-                    .disabled(model.isApplying || model.installer == nil || !model.catalog.filteringEnabled)
+                    .disabled(model.isApplying || !model.engineReady || !model.catalog.filteringEnabled)
             }
             TabFooter(scope: .lists)
         }
@@ -335,8 +335,11 @@ struct DomainColumn: View {
 struct BlockMessageSetting: View {
     @EnvironmentObject var model: AppModel
     var body: some View {
-        Toggle(L("app.general.notify"), isOn: Binding(get: { model.catalog.notifyBlocked }, set: { model.setNotifyBlocked($0) }))
-        Text(L("app.general.notifyHelp")).font(.caption).foregroundStyle(.secondary)
+        // Avec le service, le journal des blocages n'est plus lisible par les comptes : pas de message par site.
+        if !model.viaService {
+            Toggle(L("app.general.notify"), isOn: Binding(get: { model.catalog.notifyBlocked }, set: { model.setNotifyBlocked($0) }))
+            Text(L("app.general.notifyHelp")).font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -345,11 +348,26 @@ struct ProtectionSettings: View {
     @EnvironmentObject var model: AppModel
     var body: some View {
         Section(L("protect.section")) {
-            Toggle(L("protect.blockWhenClosed"), isOn: Binding(get: { model.catalog.keepsProxyWhenClosed },
-                                                               set: { model.setBlockWhenClosed($0) }))
-                .disabled(!model.hasPassword)
-            Text(L(model.hasPassword ? "protect.blockWhenClosedHelp" : "protect.needsPassword"))
-                .font(.caption).foregroundStyle(.secondary)
+            if model.viaService {
+                // Le filtrage ne dépend plus de l'app ouverte : il démarre avec le Mac, pour tous les comptes.
+                Label(L("service.active"), systemImage: "checkmark.shield")
+                Text(L("service.activeHelp")).font(.caption).foregroundStyle(.secondary)
+                // Les comptes de ce Mac, tous protégés par le service.
+                LabeledContent(L(model.singleAccount ? "setup.accounts.single" : "setup.accounts")) { AccountsList().frame(maxWidth: 300) }
+            } else {
+                Toggle(L("protect.blockWhenClosed"), isOn: Binding(get: { model.catalog.keepsProxyWhenClosed },
+                                                                   set: { model.setBlockWhenClosed($0) }))
+                    .disabled(!model.hasPassword)
+                Text(L(model.hasPassword ? "protect.blockWhenClosedHelp" : "protect.needsPassword"))
+                    .font(.caption).foregroundStyle(.secondary)
+                if model.canOfferService {
+                    HStack {
+                        Button(L(model.singleAccount ? "service.offer.menu.single" : "service.offer.menu")) { model.showServiceSetup() }
+                        if model.serviceInstallBusy { ProgressView().controlSize(.small) }
+                    }
+                    Text(model.serviceInstallNote ?? L("service.offer.help")).font(.caption).foregroundStyle(.secondary)
+                }
+            }
             if model.firefoxInstalled || model.firefoxLocked {
                 LabeledContent("Firefox") {
                     HStack {
@@ -392,7 +410,7 @@ struct GeneralTab: View {
                 Toggle(L("app.general.strict"), isOn: Binding(get: { model.catalog.strictMode }, set: { model.setStrictMode($0) }))
                 Text(L("app.general.strictHelp")).font(.caption).foregroundStyle(.secondary)
                 Toggle(L("app.login.toggle"), isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
-                Text(L("app.login.help")).font(.caption).foregroundStyle(.secondary)
+                Text(L(model.viaService ? "service.login.help" : "app.login.help")).font(.caption).foregroundStyle(.secondary)
                 BlockMessageSetting()
                 if model.loginItemStatus == .requiresApproval {
                     Problem(text: L("app.login.approvalMessage"))
@@ -414,7 +432,7 @@ struct GeneralTab: View {
             ProtectionSettings()
             Section(L("app.general.proxy")) {
                 LabeledContent(L("app.general.privoxy")) {
-                    Text(model.installer?.confDir.path ?? L("app.general.notFound")).textSelection(.enabled)
+                    Text(model.confDir?.path ?? L("app.general.notFound")).textSelection(.enabled)
                 }
                 // verbatim : sinon SwiftUI formate le port selon la langue (« 8'128 » en Suisse).
                 LabeledContent(L("app.general.address")) { Text(verbatim: model.endpoint.map { "\($0.host):\($0.port)" } ?? "—") }
@@ -425,7 +443,7 @@ struct GeneralTab: View {
                     Button(L("app.proxy.remove")) { model.configureSystemProxy(false) }
                     Button(L("app.general.check")) { model.checkSystemProxy() }
                 }
-                .disabled(model.installer == nil || model.proxyBusy)
+                .disabled(!model.engineReady || model.proxyBusy)
                 if let s = model.proxyActionStatus { ProxyActionStatusLine(status: s) }
             }
             Section(L("updates.section")) {

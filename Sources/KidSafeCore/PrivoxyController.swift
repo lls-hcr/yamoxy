@@ -17,6 +17,10 @@ public final class PrivoxyController: @unchecked Sendable {
     /// Faux pour le Privoxy intégré : on ne passe jamais par un service Homebrew.
     public let useLaunchAgent: Bool
     public private(set) var mode: Mode = .none
+    /// Arguments ajoutés avant le fichier de configuration (ex. `--user nobody` pour le service système).
+    public var extraArguments: [String] = []
+    /// Vrai tant que le Privoxy lancé par ce contrôleur tourne.
+    public var childIsRunning: Bool { lock.lock(); defer { lock.unlock() }; return child?.isRunning ?? false }
     private var child: Process?
     private let lock = NSLock()
 
@@ -53,7 +57,7 @@ public final class PrivoxyController: @unchecked Sendable {
         guard let binary, FileManager.default.isExecutableFile(atPath: binary.path) else { return false }
         let p = Process()
         p.executableURL = binary
-        p.arguments = ["--no-daemon", configFile.path]
+        p.arguments = ["--no-daemon"] + extraArguments + [configFile.path]
         p.currentDirectoryURL = configFile.deletingLastPathComponent()
         p.standardOutput = FileHandle.nullDevice
         // En mode --no-daemon, Privoxy écrit son journal sur la sortie d'erreur : on l'envoie dans

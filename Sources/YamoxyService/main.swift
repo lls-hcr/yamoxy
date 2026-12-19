@@ -1,0 +1,528 @@
+import Foundation
+import KidSafeCore
+
+// Service système de Yamoxy (0.10) : lancé par launchd en tant que root, au démarrage du Mac, avant toute
+// session. Il fait tourner UN Privoxy pour tout le Mac, sous l'utilisateur `nobody`, avec les réglages du
+// profil « Ce Mac » (`/Library/Application Support/Yamoxy/profiles.json`), et répond aux apps par XPC.
+//
+// Tant que `takesOverSystemProxy` est faux (premiers tests), il ne touche pas au proxy du Mac.
+// Hors root (tests), `KIDSAFE_SERVICE_DIR` doit désigner un dossier de test : Privoxy garde l'utilisateur
+// courant et il n'y a pas de XPC.
+//
+// `YamoxyService ctl` : petit client en ligne de commande (voir Ctl.swift), pour les tests.
+
+setvbuf(stdout, nil, _IOLBF, 0)
+func log(_ s: String) {
+    let f = ISO8601DateFormatter()
+    FileHandle.standardError.write(Data("\(f.string(from: Date())) \(s)\n".utf8))
+}
+
+if CommandLine.arguments.dropFirst().first == "ctl" { runCtl() }
+if CommandLine.arguments.dropFirst().first == "reset-password" { runResetPassword() }
+if CommandLine.arguments.dropFirst().first == "tidy-plan" { runTidyPlan() }
+
+enum Ctx {
+    static let isRoot = getuid() == 0
+    static let dir = YamoxyService.supportDir
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+    static let startedAt = Date()
+}
+guard Ctx.isRoot || ProcessInfo.processInfo.environment["KIDSAFE_SERVICE_DIR"] != nil else {
+    log("YamoxyService doit tourner en tant que root (ou avec KIDSAFE_SERVICE_DIR pour un test).")
+    exit(64)
+}
+umask(0o022)
+_ = Ctx.startedAt
+
+final class Service: @unchecked Sendable {
+    var logic: ServiceLogic
+    var controller: PrivoxyController?
+    var installer: PrivoxyInstaller?
+    var port = BundledPrivoxy.port
+    var restarts = 0
+    var listsAppliedAt: Date?
+    var applying = false
+    var applyAgain = false
+    var lastError: String?
+    var lastBlockedServiceIDs: Set<String> = []
+    /// Exclusions du proxy posées en dernier sur le Mac.
+    var pushedBypass: [String]?
+    /// Un réglage du proxy du Mac est en cours (voir `syncProxy`).
+    var proxyBusy = false
+    /// Vrai après une désinstallation : le service attend d'être désinscrit, sans plus rien écrire.
+    var uninstalled = false
+    /// Apps d'autres sessions déjà relancées après une mise à jour (une tentative par processus).
+    var relaunched: Set<Int32> = []
+    /// Version du service sur le disque, pour se relancer après une mise à jour de l'app.
+    var versionWatch = AppVersionWatch(running: AppVersionWatch.identity(
+        version: Ctx.version, build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String))
+    var ticks = 0
+    let engine: KidSafeEngine
+    /// Tout l'état du service est lu et modifié sur cette file.
+    let queue = DispatchQueue(label: "yamoxy.service")
+
+    init() {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: Ctx.dir, withIntermediateDirectories: true)
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: Ctx.dir.path)
+        let file = YamoxyService.profilesFile(in: Ctx.dir)
+        var store: ProfileStore
+        if let s = try? ProfileStore.load(from: file) {
+            store = s
+        } else {
+            if fm.fileExists(atPath: file.path) {
+                // Fichier illisible ou d'une version plus récente : on le garde de côté, sans l'écraser.
+                let aside = Ctx.dir.appendingPathComponent("profiles-illisible-\(Int(Date().timeIntervalSince1970)).json")
+                try? fm.moveItem(at: file, to: aside)
+                log("profiles.json illisible, mis de côté : \(aside.lastPathComponent)")
+            }
+            store = .fresh(catalog: .default, name: "Ce Mac")
+            do { try store.save(to: file) } catch { log("profiles.json non enregistré : \(error)") }
+        }
+        logic = ServiceLogic(store: store)
+        engine = KidSafeEngine(paths: KidSafePaths(supportDir: Ctx.dir))
+    }
+
+    var store: ProfileStore { logic.store }
+    var catalog: Catalog { store.profile(forAccount: nil).catalog }
+    var endpoint: SystemStatus.Endpoint { .init(host: "127.0.0.1", port: port) }
+    var configPath: String { BundledPrivoxy.installDir(supportDir: Ctx.dir).appendingPathComponent("config").path }
+
+    /// Vrai si c'est notre Privoxy (et pas celui d'un compte) qui écoute sur ce port.
+    func isOurs(port: Int) -> Bool {
+        // Fin exacte de la ligne de commande : « /Users/x/Library/Application Support/Yamoxy/… » contient
+        // aussi notre chemin, mais sans l'espace qui le précède.
+        PrivoxyController.listenerCommand(port: port)?.hasSuffix(" " + configPath) == true
+    }
+
+    var privoxyUp: Bool { controller?.isListening == true && isOurs(port: port) }
+
+    /// Fichiers de Privoxy à root, lisibles par tous (Privoxy tourne sous `nobody`), modifiables par root seul.
+    func secure(_ confDir: URL) {
+        for (tool, args) in [("/usr/sbin/chown", ["-R", "root:wheel", confDir.path]),
+                             ("/bin/chmod", ["-R", "u+rwX,go+rX,go-w", confDir.path])] {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: tool)
+            p.arguments = args
+            try? p.run()
+            p.waitUntilExit()
+        }
+        secureLog(confDir)
+    }
+
+    /// Le journal des blocages est l'historique de navigation de tous les comptes : lisible par le service
+    /// (root) et par Privoxy (`nobody`) seulement, jamais par les comptes du Mac.
+    func secureLog(_ confDir: URL) {
+        let file = BlockLog.logFile(confDir: confDir), dir = file.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if !FileManager.default.fileExists(atPath: file.path) { FileManager.default.createFile(atPath: file.path, contents: nil) }
+        for (path, mode) in [(dir.path, 0o700), (file.path, 0o600)] {
+            try? FileManager.default.setAttributes([.ownerAccountName: YamoxyService.privoxyUser, .groupOwnerAccountName: "wheel",
+                                                    .posixPermissions: mode], ofItemAtPath: path)
+        }
+    }
+
+    var logFile: URL? { installer.map { BlockLog.logFile(confDir: $0.confDir) } }
+
+    /// Prépare les fichiers de Privoxy et le démarre sous `nobody`.
+    func startPrivoxy() {
+        // Port : celui de notre Privoxy s'il tourne déjà. Sinon, quand le service gère le proxy du Mac,
+        // le premier libre à partir de 8128 ; tant qu'il observe seulement (tests), un port pris en haut
+        // de la plage (8199 en descendant), pour ne pas gêner les Privoxy des comptes en 0.9.
+        let current = FileManager.default.fileExists(atPath: configPath)
+            ? SystemStatus.listenAddress(configFile: URL(fileURLWithPath: configPath)).port : nil
+        if let current, isOurs(port: current) {
+            port = current
+        } else if store.takesOverSystemProxy {
+            port = BundledPrivoxy.freePort(preferred: BundledPrivoxy.port) ?? BundledPrivoxy.port
+        } else {
+            port = BundledPrivoxy.portRange.reversed().first { !PrivoxyController.isListening(host: "127.0.0.1", port: $0) } ?? 8199
+        }
+        do {
+            guard let inst = try BundledPrivoxy.prepare(bundle: .main, supportDir: Ctx.dir, port: port) else {
+                lastError = "Privoxy introuvable dans l'app"; log(lastError!); return
+            }
+            try BundledPrivoxy.setPort(port, configFile: inst.configFile)
+            if Ctx.isRoot { secure(inst.confDir) }
+            installer = inst
+            let c = PrivoxyController(binary: inst.privoxyBinary, configFile: inst.configFile, host: "127.0.0.1",
+                                      port: port, useLaunchAgent: false)
+            if Ctx.isRoot { c.extraArguments = ["--user", YamoxyService.privoxyUser] }
+            controller = c
+            if c.start() { lastError = nil; log("Privoxy démarré sur le port \(port)") }
+            else { lastError = "Privoxy ne démarre pas"; log(lastError!) }
+        } catch {
+            lastError = "Préparation de Privoxy : \(error.localizedDescription)"; log(lastError!)
+        }
+    }
+
+    /// Applique les réglages du profil à Privoxy : filtrage actif → listes téléchargées et installées ;
+    /// pause ou filtrage désactivé → Privoxy en simple relais.
+    func reapply() {
+        guard !uninstalled, let installer else { return }
+        let catalog = self.catalog
+        guard catalog.filteringEnabled else {
+            do { try engine.pause(catalog, installer: installer); lastError = nil; log("Filtrage en pause") }
+            catch { lastError = "Pause : \(error.localizedDescription)"; log(lastError!) }
+            return
+        }
+        guard !applying else { applyAgain = true; return }
+        applying = true
+        Task.detached { [self] in
+            var failure: String?
+            do {
+                _ = try await engine.apply(catalog, installer: installer)
+                _ = try engine.refreshServices(catalog, installer: installer)
+            } catch {
+                failure = "Listes : \(error.localizedDescription)"
+            }
+            let outcome = failure
+            queue.async {
+                self.applying = false
+                // Désinstallé pendant que les listes s'appliquaient : on efface ce que ce travail a pu recréer.
+                if self.uninstalled { self.removeFiles(); return }
+                if let outcome { self.lastError = outcome; log(outcome) }
+                else { self.listsAppliedAt = Date(); self.lastError = nil; log("Listes appliquées") }
+                if Ctx.isRoot, let dir = self.installer?.confDir { self.secure(dir) }
+                if self.applyAgain { self.applyAgain = false; self.reapply() }
+                self.publish()
+            }
+        }
+    }
+
+    func save() {
+        do { try store.save(to: YamoxyService.profilesFile(in: Ctx.dir)) }
+        catch { lastError = "profiles.json : \(error.localizedDescription)"; log(lastError!) }
+    }
+
+    /// Met le proxy du Mac en accord avec `takesOverSystemProxy`.
+    func syncProxy(removeIfOff: Bool = false) {
+        guard Ctx.isRoot, !proxyBusy else { return }
+        let endpoint = self.endpoint, port = self.port
+        if store.takesOverSystemProxy {
+            // Exclusions du proxy choisies par le parent : remises quand elles changent.
+            let bypass = catalog.advanced.bypassDomains
+            let changed = bypass != pushedBypass
+            guard privoxyUp else { return }
+            // `networksetup` passe sur chaque réseau du Mac : jusqu'à 30 s. Fait à part, pour que le service
+            // continue de répondre aux apps pendant ce temps.
+            proxyBusy = true
+            DispatchQueue.global(qos: .userInitiated).async { [self] in
+                guard changed || !SystemStatus.systemProxyPointsTo(endpoint) else { queue.async { self.proxyBusy = false }; return }
+                SystemStatus.bypassDomains = bypass
+                let err = SystemStatus.setSystemProxy(endpoint, enable: true, prompt: nil)
+                queue.async {
+                    self.proxyBusy = false
+                    if let err {
+                        self.lastError = "Proxy du Mac : \(err)"; log(self.lastError!)
+                    } else {
+                        self.pushedBypass = bypass
+                        self.lastError = nil
+                        log("Proxy du Mac dirigé vers le port \(port)")
+                    }
+                    self.publish()
+                }
+            }
+        } else if removeIfOff {
+            proxyBusy = true
+            DispatchQueue.global(qos: .userInitiated).async { [self] in
+                let pointed = SystemStatus.systemProxyPointsTo(endpoint)
+                if pointed { _ = SystemStatus.setSystemProxy(endpoint, enable: false, prompt: nil) }
+                queue.async {
+                    self.proxyBusy = false
+                    if pointed { log("Proxy du Mac retiré") }
+                    self.publish()
+                }
+            }
+        }
+    }
+
+    /// Toutes les 15 s : Privoxy relancé s'il s'est arrêté, fin de pause, horaires des réseaux sociaux,
+    /// rafraîchissement des listes, proxy du Mac, état publié.
+    func tick() {
+        guard !uninstalled else { return }
+        if let c = controller, !privoxyUp {
+            restarts += 1
+            log("Privoxy ne répond plus : redémarrage (\(restarts))")
+            c.stop(timeout: 1)
+            _ = c.start()
+        }
+        let now = Date()
+        if catalog.pauseExpired(at: now) {
+            logic.store.update(profileID: store.profile(forAccount: nil).id) { $0.filteringEnabled = true; $0.pausedUntil = nil }
+            save()
+            log("Fin de la pause")
+            reapply()
+        }
+        // Éditeur de Privoxy ouvert pour une durée limitée : refermé à l'échéance.
+        if let until = catalog.advanced.editorUntil, until <= now {
+            logic.store.update(profileID: store.profile(forAccount: nil).id) { $0.advanced.editorUntil = nil }
+            save()
+            log("Éditeur de Privoxy refermé")
+            reapply()
+        }
+        if let installer, catalog.filteringEnabled, (try? engine.refreshServices(catalog, installer: installer)) == true {
+            // Un réseau social vient d'être bloqué par son horaire : on coupe ses connexions déjà ouvertes.
+            let ids = Set(catalog.blockedServices(at: now).map(\.id))
+            if !ids.isSubset(of: lastBlockedServiceIDs) { log("Horaire : réseau bloqué, Privoxy redémarré"); controller?.restart() }
+            lastBlockedServiceIDs = ids
+        }
+        ticks += 1
+        if ticks % 20 == 0, catalog.recordsBlocks, let logFile { BlockLog.trim(logFile) }   // toutes les 5 minutes
+        let hours = catalog.refreshHours
+        if catalog.filteringEnabled, hours > 0, let last = listsAppliedAt, now.timeIntervalSince(last) > Double(hours) * 3600 { reapply() }
+        syncProxy()
+        publish()
+        if Ctx.isRoot, ticks % 4 == 0 {   // toutes les minutes
+            tidySessions()
+            restartIfReplaced()
+        }
+    }
+
+    /// Relance dans leur session les Yamoxy restés sur une ancienne version, et arrête les Privoxy que la
+    /// 0.9 faisait tourner dans les comptes (voir `SessionCleanup`).
+    func tidySessions() {
+        let exe = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/\(Brand.name)")
+        guard let replaced = (try? exe.resourceValues(forKeys: [.attributeModificationDateKey]))?.attributeModificationDate,
+              let out = Self.run("/bin/ps", SessionCleanup.psArguments) else { return }
+        let procs = SessionCleanup.parse(out)
+        // Un Privoxy de la 0.9 devenu relais vers le nôtre reste en place : des programmes ouverts avant le passage
+        // au service ont mémorisé son adresse. Il disparaît avec la session du compte.
+        let relays = Set(procs.filter { p in
+            SessionCleanup.legacyConfig(of: p).flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }
+                .flatMap(PrivoxyConfigEditor.forwardPort(in:)) == port
+        }.map(\.pid))
+        let plan = SessionCleanup.plan(procs, appExecutable: exe.path, replacedAt: replaced, now: Date(),
+                                       takeover: store.takesOverSystemProxy, ownConfig: configPath, handled: relaunched, keep: relays)
+        for p in plan.relaunch {
+            relaunched.insert(p.pid)
+            let cmd = SessionCleanup.relaunchCommand(uid: p.uid, app: Bundle.main.bundlePath)
+            log("Mise à jour : relance de l'app du compte \(p.uid) (processus \(p.pid))")
+            // L'ancienne app d'abord (sinon deux geckos dans la barre des menus), sans lui laisser retirer le proxy.
+            kill(p.pid, SIGTERM)
+            for _ in 0..<15 where kill(p.pid, 0) == 0 { usleep(200_000) }
+            _ = Self.run(cmd[0], Array(cmd.dropFirst()))
+        }
+        for p in plan.stop {
+            log("Privoxy de la 0.9 arrêté dans le compte \(p.uid) (processus \(p.pid))")
+            kill(p.pid, SIGTERM)
+        }
+    }
+
+    /// L'app a été mise à jour : le service s'arrête, launchd le relance sur la nouvelle version. Seulement
+    /// si la nouvelle app est complète et signée par la même équipe (sinon le Mac resterait sans filtre).
+    func restartIfReplaced() {
+        guard versionWatch.observe(disk: AppVersionWatch.diskVersion(of: Bundle.main.bundleURL)),
+              AppVersionWatch.isLaunchable(Bundle.main.bundleURL, expectedTeam: YamoxyService.teamID) else { return }
+        log("Nouvelle version sur le disque : le service se relance")
+        controller?.stop(timeout: 2)
+        exit(0)
+    }
+
+    static func run(_ tool: String, _ args: [String]) -> String? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: tool)
+        p.arguments = args
+        p.environment = ["LC_ALL": "C", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    func currentStatus() -> YamoxyService.Status {
+        var s = YamoxyService.Status(
+            version: Ctx.version, pid: getpid(), startedAt: Ctx.startedAt, updatedAt: Date(), port: port,
+            privoxyListening: privoxyUp, privoxyRestarts: restarts,
+            profileName: store.profile(forAccount: nil).name, filteringEnabled: catalog.filteringEnabled,
+            listsAppliedAt: listsAppliedAt, takesOverSystemProxy: store.takesOverSystemProxy,
+            systemProxyOK: SystemStatus.systemProxyPointsTo(endpoint), lastError: lastError)
+        let now = Date()
+        s.pausedUntil = catalog.filteringEnabled ? nil : catalog.pausedUntil
+        s.blockedServices = catalog.filteringEnabled ? catalog.blockedServices(at: now).map(\.id) : []
+        s.firefoxLocked = FirefoxPolicy.isInstalled
+        s.applyingLists = applying
+        return s
+    }
+
+    func publish() {
+        guard !uninstalled else { return }
+        do { try YamoxyService.write(currentStatus(), in: Ctx.dir) } catch { log("État non publié : \(error)") }
+    }
+
+    /// Une demande XPC (déjà sur `queue`).
+    func handle(_ data: Data, client: ServiceClientInfo, session: inout ServiceSession) -> Data {
+        var reply: ServiceReply
+        if let request = try? ServiceReply.decoder.decode(ServiceRequest.self, from: data) {
+            let result = logic.handle(request, client: client, session: &session)
+            reply = result.reply
+            if case .status = request {} else {
+                log("Demande \(Self.name(request)) du compte \(client.uid) : \(reply.error?.rawValue ?? "ok")")
+            }
+            for effect in result.effects {
+                // Après une désinstallation, le service n'écrit plus rien.
+                if uninstalled { break }
+                switch effect {
+                case .save: save()
+                case .reapply, .refreshLists: reapply()
+                case .proxy: syncProxy(removeIfOff: true)
+                case .restartPrivoxy:
+                    controller?.restart()
+                    log("Privoxy redémarré à la demande")
+                case .firefox(let on):
+                    // Hors root (dossier de test), on ne touche pas aux réglages du Mac.
+                    if let err = Ctx.isRoot ? FirefoxPolicy.setDirect(on) : "service de test : réglage du Mac non modifié" {
+                        lastError = "Firefox : \(err)"; log(lastError!)
+                        reply.error = .failed
+                    }
+                case .clearLog:
+                    if let logFile { BlockLog.clear(logFile); secureLog(logFile.deletingLastPathComponent().deletingLastPathComponent()) }
+                case .attachLog(let limit):
+                    reply.blocks = logFile.map { BlockLog.recent($0, limit: limit) } ?? []
+                case .attachMonitor:
+                    reply.monitor = ServiceMonitor(counters: Monitor.countersNow(host: "127.0.0.1", port: port), lists: engine.loadStatus())
+                case .uninstall:
+                    if let err = uninstall() { lastError = err; log(err); reply.error = .failed }
+                }
+            }
+            if !result.effects.isEmpty, !uninstalled { publish() }
+        } else {
+            reply = logic.reply(client: client, session: session, at: Date(), error: .invalid)
+        }
+        reply.status = currentStatus()
+        if reply.catalog != nil { reply.lists = engine.loadStatus() }
+        return (try? ServiceReply.encoder.encode(reply)) ?? Data()
+    }
+
+    /// Nom de la demande pour le journal, sans son contenu (jamais de mot de passe dans le journal).
+    static func name(_ r: ServiceRequest) -> String {
+        switch r {
+        case .status: return "status"
+        case .unlock: return "unlock"
+        case .lock: return "lock"
+        case .setCatalog: return "setCatalog"
+        case .setPassword: return "setPassword"
+        case .setTakeover: return "setTakeover"
+        case .refreshLists: return "refreshLists"
+        case .restartPrivoxy: return "restartPrivoxy"
+        case .setFirefoxLock(let on): return "setFirefoxLock(\(on))"
+        case .blockLog: return "blockLog"
+        case .clearBlockLog: return "clearBlockLog"
+        case .monitor: return "monitor"
+        case .importLegacy: return "importLegacy"
+        case .uninstall: return "uninstall"
+        }
+    }
+
+    /// Désinstallation : le proxy du Mac d'abord (jamais de proxy vers un Privoxy arrêté), puis la règle de
+    /// Firefox, Privoxy et les fichiers du service. Après cela le service n'écrit plus rien ; l'app le
+    /// désinscrit de macOS. Renvoie un message si le proxy n'a pas pu être retiré (rien d'autre n'est alors fait).
+    func uninstall() -> String? {
+        guard Ctx.isRoot else {
+            // Dossier de test : on vide seulement ce dossier.
+            controller?.stop(timeout: 2)
+            uninstalled = true
+            removeFiles()
+            return nil
+        }
+        if SystemStatus.systemProxyPointsTo(endpoint), let err = SystemStatus.setSystemProxy(endpoint, enable: false, prompt: nil) {
+            return "Désinstallation : proxy du Mac non retiré (\(err))"
+        }
+        logic.store.takesOverSystemProxy = false
+        if FirefoxPolicy.isInstalled { _ = FirefoxPolicy.setDirect(false) }
+        controller?.stop(timeout: 2)
+        controller = nil
+        uninstalled = true
+        removeFiles()
+        log("Désinstallation : proxy retiré, fichiers supprimés")
+        return nil
+    }
+
+    /// Supprime le dossier du service (réglages, listes, Privoxy). Rappelé à la fin d'un travail encore en cours
+    /// au moment de la désinstallation, qui a pu y réécrire des fichiers.
+    func removeFiles() {
+        try? FileManager.default.removeItem(at: Ctx.dir)
+    }
+
+    func shutdown() {
+        log("Arrêt du service")
+        controller?.stop(timeout: 2)
+        // Désinstallé : un téléchargement de listes encore en cours a pu recréer le dossier juste après sa suppression.
+        if uninstalled { removeFiles() }
+        exit(0)
+    }
+}
+
+// MARK: - XPC
+
+/// Une connexion d'un client : son identité (donnée par macOS) et son déverrouillage.
+final class Peer: NSObject, YamoxyServiceXPC, @unchecked Sendable {
+    let service: Service
+    let client: ServiceClientInfo
+    var session = ServiceSession()
+
+    init(service: Service, uid: uid_t) {
+        self.service = service
+        client = ServiceClientInfo(uid: uid, isAdmin: YamoxyService.isAdmin(uid: uid))
+    }
+
+    func send(_ request: Data, reply: @escaping @Sendable (Data) -> Void) {
+        service.queue.async { [self] in reply(service.handle(request, client: client, session: &session)) }
+    }
+}
+
+final class Listener: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
+    let service: Service
+    init(service: Service) { self.service = service }
+
+    func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        // macOS vérifie la signature du programme appelant : sans le Developer ID de Yamoxy, ses messages
+        // n'arrivent jamais jusqu'ici.
+        connection.setCodeSigningRequirement(YamoxyService.signingRequirement)
+        connection.exportedInterface = NSXPCInterface(with: YamoxyServiceXPC.self)
+        connection.exportedObject = Peer(service: service, uid: connection.effectiveUserIdentifier)
+        connection.resume()
+        return true
+    }
+}
+
+/// Démarrage hors du fil principal isolé : les gestionnaires (signaux, minuterie, XPC) tournent sur `service.queue`.
+func runService() -> Never {
+    let service = Service()
+    log("YamoxyService \(Ctx.version) démarre (root : \(Ctx.isRoot), dossier : \(Ctx.dir.path))")
+
+    for sig in [SIGTERM, SIGINT] { signal(sig, SIG_IGN) }
+    var signalSources: [DispatchSourceSignal] = []
+    for sig in [SIGTERM, SIGINT] {
+        let src = DispatchSource.makeSignalSource(signal: sig, queue: service.queue)
+        src.setEventHandler { service.shutdown() }
+        src.resume()
+        signalSources.append(src)
+    }
+
+    service.queue.async {
+        service.startPrivoxy()
+        service.publish()
+        service.reapply()
+    }
+    let timer = DispatchSource.makeTimerSource(queue: service.queue)
+    timer.schedule(deadline: .now() + 15, repeating: 15)
+    timer.setEventHandler { service.tick() }
+    timer.resume()
+
+    // XPC : seulement pour le vrai service (le nom Mach est déclaré dans son fichier launchd).
+    var xpc: (NSXPCListener, Listener)?
+    if Ctx.isRoot {
+        let delegate = Listener(service: service)
+        let listener = NSXPCListener(machServiceName: YamoxyService.label)
+        listener.delegate = delegate
+        listener.resume()
+        xpc = (listener, delegate)
+    }
+    withExtendedLifetime((signalSources, timer, xpc)) { dispatchMain() }
+}
+
+runService()
