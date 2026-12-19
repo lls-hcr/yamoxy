@@ -215,7 +215,9 @@ final class AppModel: ObservableObject {
     }
 
     /// Les autres comptes d'utilisateur de ce Mac (noms complets).
-    lazy var otherAccounts: [String] = Self.listOtherAccounts()
+    /// Autres comptes de personnes de ce Mac. Lus en arrière-plan (refreshProxyOwner) : jamais pendant
+    /// l'affichage du menu, où lancer `dscl` et attendre sa fin perturbait le dessin de la fenêtre.
+    @Published private(set) var otherAccounts: [String] = []
 
     /// Ce compte filtre tout le Mac, et d'autres comptes existent : sa pause vaut pour eux aussi.
     var filtersOtherAccounts: Bool { managingAccount == nil && systemProxyOK && !otherAccounts.isEmpty }
@@ -235,6 +237,7 @@ final class AppModel: ObservableObject {
         let privoxy = self.privoxy, mine = endpoint
         Task.detached {
             let owner = ProxyOwner.detect()
+            let accounts = Self.listOtherAccounts()
             var running = mine.map(SystemStatus.isListening) ?? false
             if case .otherAccount = owner?.owner, let mine, owner?.endpoint.port != mine.port, running, let privoxy {
                 privoxy.stop()
@@ -243,6 +246,7 @@ final class AppModel: ObservableObject {
             await MainActor.run {
                 self.ownerCheckBusy = false
                 self.proxyOwner = owner
+                if self.otherAccounts != accounts { self.otherAccounts = accounts }
                 self.privoxyRunning = running
             }
         }
