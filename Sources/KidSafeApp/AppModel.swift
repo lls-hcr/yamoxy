@@ -28,7 +28,7 @@ final class AppModel: ObservableObject {
     /// État de l'ouverture automatique au démarrage de la session.
     @Published private(set) var loginItemStatus: SMAppService.Status = SMAppService.mainApp.status
     /// Fin du déverrouillage par le mot de passe parent.
-    @Published private(set) var unlockedUntil: Date?
+    @Published private(set) var parentLock = ParentLock()
     @Published var language: Language {
         didSet {
             AppModel.prefs.set(language.rawValue, forKey: "language")
@@ -41,7 +41,6 @@ final class AppModel: ObservableObject {
     nonisolated(unsafe) static let prefs: UserDefaults =
         ProcessInfo.processInfo.environment["KIDSAFE_DEFAULTS_SUITE"].flatMap { UserDefaults(suiteName: $0) } ?? .standard
     /// Durée de déverrouillage après saisie du mot de passe parent.
-    static let unlockDuration: TimeInterval = 5 * 60
     /// Lien de don, défini à la construction (clé `KidSafeDonateURL` de l'Info.plist).
     let donateURL: URL? = (Bundle.main.object(forInfoDictionaryKey: "KidSafeDonateURL") as? String)
         .flatMap { $0.isEmpty ? nil : URL(string: $0) }
@@ -186,7 +185,7 @@ final class AppModel: ObservableObject {
         catalog.parentPassword = PasswordHash.make("demo")
         catalog.blockWhenClosed = true
         firefoxLocked = true
-        unlockedUntil = .distantFuture   // pas de bandeau « verrouillé » sur les captures
+        parentLock = ParentLock(unlockedUntil: .distantFuture)   // pas de bandeau « verrouillé » sur les captures
     }
 
     // MARK: - État
@@ -196,28 +195,103 @@ final class AppModel: ObservableObject {
     }
 
     /// Protégé = filtrage actif, Privoxy répond, le proxy du Mac pointe dessus, et les listes sont installées.
+    /// Ou : le Privoxy d'un autre compte filtre tout le Mac (voir `managingAccount`).
     var isProtected: Bool {
-        catalog.filteringEnabled && privoxyRunning && systemProxyOK && status.lastApplied != nil
+        if managingAccount != nil { return proxyOwner?.filtering == true }
+        return catalog.filteringEnabled && privoxyRunning && systemProxyOK && status.lastApplied != nil
+    }
+
+    // MARK: - Plusieurs comptes
+
+    /// Privoxy vers lequel pointe le proxy du Mac, et son compte (relu toutes les 5 s quand ce n'est pas le nôtre).
+    @Published private(set) var proxyOwner: ProxyOwner?
+    private var ownerCheckBusy = false
+
+    /// Un autre compte filtre tout le Mac (son Yamoxy a réglé le proxy) : son nom complet.
+    /// Ses réglages s'appliquent ici ; ceux de ce compte ne servent pas tant que sa session est ouverte.
+    var managingAccount: String? {
+        guard case .otherAccount(let name) = proxyOwner?.owner, proxyOwner?.endpoint.port != endpoint?.port else { return nil }
+        return Self.fullName(of: name)
+    }
+
+    /// Les autres comptes d'utilisateur de ce Mac (noms complets).
+    lazy var otherAccounts: [String] = Self.listOtherAccounts()
+
+    /// Ce compte filtre tout le Mac, et d'autres comptes existent : sa pause vaut pour eux aussi.
+    var filtersOtherAccounts: Bool { managingAccount == nil && systemProxyOK && !otherAccounts.isEmpty }
+
+    /// Captures (KIDSAFE_SHOTS_ALERTS) : compte enfant filtré par le compte d'un parent.
+    func loadDemoManagedElsewhere(filtering: Bool = true) {
+        systemProxyOK = false   // le proxy du Mac pointe vers le Privoxy de l'autre compte
+        proxyOwner = ProxyOwner(owner: .otherAccount("lea"), endpoint: .init(host: "127.0.0.1", port: (endpoint?.port ?? 8128) + 1),
+                                filtering: filtering)
+    }
+
+    /// Relit à qui appartient le Privoxy du proxy du Mac. Si c'est celui d'un autre compte,
+    /// le Privoxy de ce compte ne sert à rien : il est arrêté (pas de second Privoxy sur un autre port).
+    func refreshProxyOwner() {
+        guard !ownerCheckBusy, Self.env["KIDSAFE_SCREENSHOTS"] == nil else { return }
+        ownerCheckBusy = true
+        let privoxy = self.privoxy, mine = endpoint
+        Task.detached {
+            let owner = ProxyOwner.detect()
+            var running = mine.map(SystemStatus.isListening) ?? false
+            if case .otherAccount = owner?.owner, let mine, owner?.endpoint.port != mine.port, running, let privoxy {
+                privoxy.stop()
+                running = SystemStatus.isListening(mine)
+            }
+            await MainActor.run {
+                self.ownerCheckBusy = false
+                self.proxyOwner = owner
+                self.privoxyRunning = running
+            }
+        }
+    }
+
+    nonisolated static func fullName(of account: String) -> String {
+        guard let pw = getpwnam(account), let gecos = pw.pointee.pw_gecos else { return account }
+        let name = String(cString: gecos).split(separator: ",").first.map(String.init) ?? ""
+        return name.isEmpty ? account : name
+    }
+
+    /// Comptes de personnes (uid ≥ 501, hors comptes système « _… » et le compte courant).
+    nonisolated static func listOtherAccounts() -> [String] {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/dscl")
+        p.arguments = [".", "-list", "/Users", "UniqueID"]
+        let out = Pipe(); p.standardOutput = out; p.standardError = Pipe()
+        guard (try? p.run()) != nil else { return [] }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        let me = NSUserName()
+        return String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { line in
+            let parts = line.split(whereSeparator: \.isWhitespace)
+            guard parts.count == 2, let uid = Int(parts[1]), uid >= 501, uid < 60000 else { return nil }
+            let name = String(parts[0])
+            guard !name.hasPrefix("_"), name != me else { return nil }
+            return fullName(of: name)
+        }
     }
 
     var enabledCount: Int { catalog.categories.filter(\.enabled).count }
     var blockedServicesNow: [SocialService] { catalog.blockedServices(at: now) }
 
     var hasPassword: Bool { catalog.parentPassword != nil }
-    var isLocked: Bool { hasPassword && (unlockedUntil.map { $0 <= now } ?? true) }
+    var isLocked: Bool { parentLock.isLocked(password: catalog.parentPassword, at: now) }
 
     func refreshSystemStatus() {
         makeController()
         guard let e = endpoint else { privoxyRunning = false; systemProxyOK = false; return }
         privoxyRunning = SystemStatus.isListening(e)
         systemProxyOK = SystemStatus.systemProxyPointsTo(e)
+        refreshProxyOwner()
     }
 
     /// Toutes les 30 s : plages horaires des réseaux sociaux, verrouillage, mise à jour automatique des listes.
     private func tick() {
         now = Date()
         if catalog.pauseExpired(at: now) { resumeIfPauseExpired(); return }
-        if let until = unlockedUntil, until <= now { unlockedUntil = nil }
+        parentLock.expire(at: now)
         closeExpiredEditor()
         if let installer, !isApplying, status.lastApplied != nil {
             do {
@@ -268,8 +342,7 @@ final class AppModel: ObservableObject {
                 objectWillChange.send()
                 return false
             }
-            if hash.verify(pw) {
-                unlockedUntil = Date().addingTimeInterval(Self.unlockDuration)
+            if parentLock.unlock(password: hash, attempt: pw, at: Date()) {
                 now = Date()
                 // Parents qui avaient déjà un mot de passe : la proposition s'affiche une fois, après l'action en cours.
                 if !Self.prefs.bool(forKey: "protectionOffered") { protectionOfferPending = true }
@@ -279,7 +352,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func lock() { unlockedUntil = nil }
+    func lock() { parentLock.lock() }
 
     func setPassword() {
         guard requireUnlock() else { return }
@@ -296,7 +369,7 @@ final class AppModel: ObservableObject {
         let hash = PasswordHash.make(pw)
         let first = !hasPassword
         mutate(locked: false, apply: false) { $0.parentPassword = hash }
-        unlockedUntil = Date().addingTimeInterval(Self.unlockDuration)
+        parentLock.unlockByParent(at: Date())
         if first { offerProtection(force: true) }
         return true
     }
@@ -469,28 +542,48 @@ final class AppModel: ObservableObject {
         }
         let picked = choices.isEmpty ? [] : checkboxAlert(title: L("protect.cleanup.title"), message: L("protect.cleanup.message"),
                                                            choices: choices.map(\.title), ok: L("protect.cleanup.ok"), cancel: L("protect.cleanup.keep"))
-        mutate(locked: false, apply: false) { $0.parentPassword = nil; $0.blockWhenClosed = false }
+        mutate(locked: false, apply: false) { $0.removeParentPassword() }
         for (on, choice) in zip(picked ?? [], choices) where on { choice.apply() }
     }
 
     /// Alerte avec des cases cochées par défaut. Renvoie l'état des cases, ou nil si annulée.
     private func checkboxAlert(title: String, message: String, choices: [String], ok: String, cancel: String) -> [Bool]? {
         NSApp.activate(ignoringOtherApps: true)
+        let (a, boxes) = Self.makeCheckboxAlert(title: title, message: message, choices: choices, ok: ok, cancel: cancel)
+        guard a.runModal() == .alertFirstButtonReturn else { return nil }
+        return boxes.map { $0.state == .on }
+    }
+
+    /// Alerte à cases cochées. Les intitulés passent à la ligne : les alertes de macOS sont étroites
+    /// et une case trop longue serait coupée.
+    static func makeCheckboxAlert(title: String, message: String, choices: [String], ok: String, cancel: String,
+                                  width: CGFloat = 280) -> (NSAlert, [NSButton]) {
         let a = NSAlert()
         a.messageText = title
         a.informativeText = message
-        let boxes = choices.map { NSButton(checkboxWithTitle: $0, target: nil, action: nil) }
-        boxes.forEach { $0.state = .on }
-        let stack = NSStackView(views: boxes)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 8
-        stack.frame = NSRect(x: 0, y: 0, width: 380, height: CGFloat(boxes.count) * 26)
-        a.accessoryView = stack
+        let boxes = choices.map { text -> NSButton in
+            let b = NSButton(checkboxWithTitle: text, target: nil, action: nil)
+            b.state = .on
+            b.cell?.wraps = true
+            b.cell?.lineBreakMode = .byWordWrapping
+            b.cell?.truncatesLastVisibleLine = false
+            return b
+        }
+        let spacing: CGFloat = 8
+        let heights = boxes.map { ceil($0.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 1000)).height ?? 18) }
+        let total = heights.reduce(0, +) + spacing * CGFloat(max(0, boxes.count - 1))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: width, height: total))
+        var top = total
+        for (b, h) in zip(boxes, heights) {
+            top -= h
+            b.frame = NSRect(x: 0, y: top, width: width, height: h)
+            container.addSubview(b)
+            top -= spacing
+        }
+        a.accessoryView = container
         a.addButton(withTitle: ok)
         a.addButton(withTitle: cancel)
-        guard a.runModal() == .alertFirstButtonReturn else { return nil }
-        return boxes.map { $0.state == .on }
+        return (a, boxes)
     }
 
     // MARK: - Ouverture au démarrage
@@ -831,10 +924,16 @@ final class AppModel: ObservableObject {
         let prompt: String? = firstLaunch ? L("app.proxy.adminPrompt") : nil
         healthBusy = true
         Task.detached {
-            let ok = privoxy.start()
+            // Un autre compte filtre déjà tout le Mac : pas de second Privoxy, pas de demande de mot de passe.
+            let owner = ProxyOwner.detect()
+            var elsewhere = false
+            if case .otherAccount = owner?.owner, owner?.endpoint.port != e.port { elsewhere = true }
+            let ok = elsewhere ? false : privoxy.start()
             let err = ok && wanted ? SystemStatus.setSystemProxy(e, enable: true, prompt: prompt) : nil
             await MainActor.run {
                 self.healthBusy = false
+                self.proxyOwner = owner
+                if elsewhere { self.refreshSystemStatus(); return }
                 if !ok { self.lastError = L("app.error.privoxyStart") }
                 if firstLaunch {
                     // Activée : on s'en souvient. Annulée ou refusée : on ne redemande pas à chaque lancement.
@@ -886,6 +985,14 @@ final class AppModel: ObservableObject {
         let pointing = SystemStatus.systemProxyPointsTo(e)
         privoxyRunning = listening
         systemProxyOK = pointing
+        // Le proxy du Mac n'est pas le nôtre : un autre compte filtre-t-il le Mac ? Tant que oui, on ne
+        // relance pas notre Privoxy et on ne tente pas de reprendre le proxy (refusé à un compte standard).
+        if !pointing {
+            refreshProxyOwner()
+            if managingAccount != nil { return }
+        } else if proxyOwner?.owner != .thisAccount {
+            refreshProxyOwner()
+        }
         let wanted = proxyWanted
         let mayRetryProxy = lastAutoProxyFailure.map { Date().timeIntervalSince($0) > 300 } ?? true
 
@@ -1136,6 +1243,11 @@ final class AppModel: ObservableObject {
     /// Quitter arrête les plages horaires (le filtrage, lui, continue) : protégé par le mot de passe.
     func quit() {
         guard requireUnlock() else { return }
+        // Ce compte filtre tout le Mac : sans lui, les autres comptes ne le sont plus non plus.
+        if filtersOtherAccounts, !catalog.keepsProxyWhenClosed {
+            guard confirm(title: L("owner.quitTitle"), message: L("owner.quitMessage", otherAccounts.joined(separator: ", ")),
+                          ok: L("app.quit"), style: .warning) else { return }
+        }
         quitByParent = true
         NSApp.terminate(nil)
     }

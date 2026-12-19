@@ -32,6 +32,21 @@ struct Screenshotter {
         windowShot(tab: 4, "advanced", into: dir)
         shoot(AnyView(MonitorView().background(Color(nsColor: .windowBackgroundColor))), "monitor", width: 340, into: dir)
         dashboard(into: dir)
+        // Vérification de mise en page (pas pour le guide) : KIDSAFE_SHOTS_ALERTS=1.
+        if ProcessInfo.processInfo.environment["KIDSAFE_SHOTS_ALERTS"] != nil {
+            let (a, _) = AppModel.makeCheckboxAlert(title: L("protect.offer.title"), message: L("protect.offer.message"),
+                choices: [L("protect.offer.bypass"), L("protect.offer.blockWhenClosed"), L("protect.offer.firefox")],
+                ok: L("protect.offer.apply"), cancel: L("protect.offer.later"))
+            alertShot(a, "alert-protect", into: dir)
+            let (c, _) = AppModel.makeCheckboxAlert(title: L("protect.cleanup.title"), message: L("protect.cleanup.message"),
+                choices: [L("protect.cleanup.bypass"), L("protect.cleanup.firefox")],
+                ok: L("protect.cleanup.ok"), cancel: L("protect.cleanup.keep"))
+            alertShot(c, "alert-cleanup", into: dir)
+            model.loadDemoManagedElsewhere()
+            shoot(AnyView(MenuShot()), "menu-managed", width: 330, into: dir)
+            model.loadDemoManagedElsewhere(filtering: false)
+            shoot(AnyView(MenuShot()), "menu-managed-paused", width: 330, into: dir)
+        }
         model.loadDemoProtection()   // en dernier : mot de passe de démonstration (le menu ci-dessus n'en a pas)
         windowShot(tab: 3, "protection", scrollTo: "protection", keepTop: 372, into: dir)
     }
@@ -139,6 +154,20 @@ struct Screenshotter {
     }
 
     /// Fenêtre hors écran + cacheDisplay : rendu réel des contrôles AppKit, en apparence claire.
+    /// Alerte affichée hors des modales, puis enregistrée telle que macOS la dessine.
+    private func alertShot(_ a: NSAlert, _ name: String, into dir: URL) {
+        a.layout()
+        let w = a.window
+        w.orderFront(nil)
+        w.displayIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        guard let view = w.contentView?.superview ?? w.contentView,
+              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(name).png"))
+        w.orderOut(nil)
+    }
+
     private func shoot(_ view: AnyView, _ name: String, width: CGFloat, height: CGFloat? = nil, into dir: URL) {
         let host = NSHostingView(rootView: view.environmentObject(model).environment(\.colorScheme, .light)
                                     .environment(\.controlActiveState, .key))

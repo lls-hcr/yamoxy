@@ -576,3 +576,11 @@ Langue : celle du système, ou KIDSAFE_LANG=fr|en.";
 "proxy.problem.notRunning" = "Privoxy ne répond pas";
 "proxy.problem.noProxy" = "le proxy du Mac n'est pas en place";
 "proxy.problem.both" = "Privoxy ne répond pas et le proxy du Mac n'est pas en place";
+
+/* Plusieurs comptes sur le Mac (0.9.3) */
+"owner.managedBy" = "Gérée par le compte de %@";
+"owner.managedHelp" = "Ses réglages s'appliquent à tout le Mac, y compris à ce compte. Ceux de ce compte ne servent pas tant que sa session est ouverte.";
+"owner.otherPaused" = "Le filtrage de ce compte-là est en pause ou désactivé : ce compte n'est pas filtré.";
+"owner.allAccounts" = "La pause et la désactivation valent pour tous les comptes de ce Mac.";
+"owner.quitTitle" = "Quitter Yamoxy ?";
+"owner.quitMessage" = "Ce compte filtre tout le Mac. En quittant Yamoxy, les autres comptes (%@) ne seront plus filtrés non plus.";

@@ -171,10 +171,14 @@ struct MenuView: View {
                 Text(L("app.menu.filtering")).font(.headline)
             }
             .toggleStyle(StateSwitchStyle())
-            .disabled(model.installer == nil)
+            .disabled(model.installer == nil || model.managingAccount != nil)
 
             if model.catalog.filteringEnabled {
-                PauseMenu().disabled(model.installer == nil)
+                PauseMenu().disabled(model.installer == nil || model.managingAccount != nil)
+            }
+            if model.filtersOtherAccounts {
+                Text(L("owner.allAccounts")).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Summary()
@@ -351,7 +355,9 @@ struct StatusHeader: View {
                     }
                 }
             }
-            if model.installer == nil {
+            if let other = model.managingAccount {
+                ManagedElsewhere(account: other, filtering: model.proxyOwner?.filtering)
+            } else if model.installer == nil {
                 Problem(text: L("app.problem.noPrivoxy"))
             } else {
                 if !model.privoxyRunning { Problem(text: L("app.problem.notRunning")) }
@@ -362,6 +368,21 @@ struct StatusHeader: View {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Un autre compte filtre tout le Mac : ses réglages s'appliquent à ce compte.
+struct ManagedElsewhere: View {
+    var account: String
+    var filtering: Bool?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(L("owner.managedBy", account), systemImage: "person.2.fill")
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(L("owner.managedHelp")).font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if filtering == false { Problem(text: L("owner.otherPaused")) }
         }
     }
 }

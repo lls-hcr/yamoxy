@@ -33,16 +33,29 @@ public enum SystemStatus {
 
     /// Le proxy HTTP et HTTPS du système pointe-t-il vers Privoxy ? (`scutil --proxy`, sans droits admin)
     public static func systemProxyPointsTo(_ e: Endpoint) -> Bool {
-        guard let out = run("/usr/sbin/scutil", ["--proxy"]) else { return false }
+        guard let v = proxySettings() else { return false }
+        let hosts = [e.host, "localhost", "127.0.0.1"]
+        return v["HTTPEnable"] == "1" && v["HTTPSEnable"] == "1"
+            && hosts.contains(v["HTTPProxy"] ?? "") && hosts.contains(v["HTTPSProxy"] ?? "")
+            && v["HTTPPort"] == "\(e.port)" && v["HTTPSPort"] == "\(e.port)"
+    }
+
+    /// Proxy HTTP du Mac quand il est activé (`scutil --proxy`), quel que soit le programme qui l'a réglé.
+    public static func systemProxyEndpoint() -> Endpoint? {
+        guard let v = proxySettings(), v["HTTPEnable"] == "1", let host = v["HTTPProxy"],
+              let port = v["HTTPPort"].flatMap(Int.init) else { return nil }
+        return Endpoint(host: host, port: port)
+    }
+
+    /// Réglages de proxy du Mac lus avec `scutil --proxy` (sans droits administrateur).
+    static func proxySettings() -> [String: String]? {
+        guard let out = run("/usr/sbin/scutil", ["--proxy"]) else { return nil }
         var v: [String: String] = [:]
         for line in out.split(separator: "\n") {
             let kv = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
             if kv.count == 2 { v[kv[0]] = kv[1] }
         }
-        let hosts = [e.host, "localhost", "127.0.0.1"]
-        return v["HTTPEnable"] == "1" && v["HTTPSEnable"] == "1"
-            && hosts.contains(v["HTTPProxy"] ?? "") && hosts.contains(v["HTTPSProxy"] ?? "")
-            && v["HTTPPort"] == "\(e.port)" && v["HTTPSPort"] == "\(e.port)"
+        return v
     }
 
     /// Services réseau actifs (Wi-Fi, Ethernet…).

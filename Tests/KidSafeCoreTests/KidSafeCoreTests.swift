@@ -1559,3 +1559,129 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(ProxyActionStatus.minimumProgress >= 0.4 && ProxyActionStatus.minimumProgress <= 1)
     }
 }
+
+/// Mot de passe parent : quand Yamoxy est verrouillé, ce qui le déverrouille, combien de temps.
+@Suite struct ParentLockTests {
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    let pw = PasswordHash.make("Licorne-42", iterations: 1000)
+
+    @Test func withoutPasswordNothingIsLocked() {
+        var lock = ParentLock()
+        #expect(!lock.isLocked(password: nil, at: t0))
+        do { let ok = lock.unlock(password: nil, attempt: "", at: t0); #expect(ok) }
+        #expect(!lock.isLocked(password: nil, at: t0.addingTimeInterval(3600)))
+    }
+
+    @Test func passwordLocksUntilTheRightOneIsTyped() {
+        var lock = ParentLock()
+        #expect(lock.isLocked(password: pw, at: t0))
+        for wrong in ["", "licorne-42", "Licorne-4", "Licorne-42 ", "LICORNE-42"] {
+            do { let ok = lock.unlock(password: pw, attempt: wrong, at: t0); #expect(!ok) }
+            #expect(lock.isLocked(password: pw, at: t0))
+        }
+        do { let ok = lock.unlock(password: pw, attempt: "Licorne-42", at: t0); #expect(ok) }
+        #expect(!lock.isLocked(password: pw, at: t0))
+    }
+
+    @Test func relocksAfterFiveMinutes() {
+        var lock = ParentLock()
+        do { let ok = lock.unlock(password: pw, attempt: "Licorne-42", at: t0); #expect(ok) }
+        #expect(!lock.isLocked(password: pw, at: t0.addingTimeInterval(4 * 60 + 59)))
+        #expect(lock.isLocked(password: pw, at: t0.addingTimeInterval(5 * 60)))
+        lock.expire(at: t0.addingTimeInterval(60))
+        #expect(lock.unlockedUntil != nil)          // pas encore expiré
+        lock.expire(at: t0.addingTimeInterval(5 * 60))
+        #expect(lock.unlockedUntil == nil)
+        #expect(lock.isLocked(password: pw, at: t0.addingTimeInterval(5 * 60)))
+    }
+
+    @Test func lockNowAndWrongAttemptKeepState() {
+        var lock = ParentLock()
+        do { let ok = lock.unlock(password: pw, attempt: "Licorne-42", at: t0); #expect(ok) }
+        // Une mauvaise saisie pendant le déverrouillage ne le prolonge pas et ne l'annule pas.
+        let until = lock.unlockedUntil
+        do { let ok = lock.unlock(password: pw, attempt: "faux", at: t0.addingTimeInterval(60)); #expect(!ok) }
+        #expect(lock.unlockedUntil == until)
+        lock.lock()
+        #expect(lock.isLocked(password: pw, at: t0.addingTimeInterval(1)))
+    }
+
+    @Test func newPasswordOrAdminResetUnlocks() {
+        var lock = ParentLock()
+        lock.unlockByParent(at: t0)
+        #expect(!lock.isLocked(password: pw, at: t0.addingTimeInterval(60)))
+        #expect(lock.isLocked(password: pw, at: t0.addingTimeInterval(ParentLock.unlockDuration)))
+    }
+
+    @Test func hashIsSaltedStrictAndRobust() {
+        let accents = PasswordHash.make("Éléphant vert 🦎", iterations: 1000)
+        #expect(accents.verify("Éléphant vert 🦎"))
+        #expect(!accents.verify("Elephant vert 🦎"))
+        let again = PasswordHash.make("Licorne-42", iterations: 1000)
+        #expect(again.salt != pw.salt && again.hash != pw.hash && again.verify("Licorne-42"))
+        #expect(PasswordHash.make("x").iterations == PasswordHash.defaultIterations)
+        // Fichier abîmé ou modifié à la main : refusé, jamais accepté par erreur.
+        var tampered = pw
+        tampered.hash = PasswordHash.make("autre", iterations: 1000).hash
+        #expect(!tampered.verify("Licorne-42") && !tampered.verify("autre"))
+        var garbage = pw
+        garbage.salt = "pas du base64 !"
+        #expect(!garbage.verify("Licorne-42"))
+        garbage = pw
+        garbage.hash = ""
+        #expect(!garbage.verify("Licorne-42") && !garbage.verify(""))
+    }
+
+    @Test func passwordSurvivesSaveAndRemovalTurnsOffBlockWhenClosed() throws {
+        var c = Catalog.default
+        c.parentPassword = pw
+        c.blockWhenClosed = true
+        let loaded = try JSONDecoder().decode(Catalog.self, from: JSONEncoder().encode(c))
+        #expect(loaded.parentPassword?.verify("Licorne-42") == true)
+        #expect(loaded.keepsProxyWhenClosed)
+        // Le mot de passe lui-même n'est jamais écrit dans le fichier.
+        let text = String(decoding: try JSONEncoder().encode(c), as: UTF8.self)
+        #expect(!text.contains("Licorne"))
+        c.removeParentPassword()
+        #expect(c.parentPassword == nil && !c.blockWhenClosed && !c.keepsProxyWhenClosed)
+    }
+}
+
+/// Plusieurs comptes sur le Mac : qui filtre réellement (page show-status de Privoxy) ?
+@Suite struct ProxyOwnerTests {
+    let e = SystemStatus.Endpoint(host: "127.0.0.1", port: 8128)
+
+    func page(_ state: String, _ path: String) -> String {
+        """
+        <p>This is <a href="https://www.privoxy.org/">Privoxy</a> 4.2.0 on localhost (127.0.0.1), port 8128,
+                  \(state)
+        </p><table><tr><td><a href="/show-status?file=actions&index=0">\(path)/match-all.action</a></td></tr></table>
+        """
+    }
+
+    @Test func anotherAccountFilters() {
+        let o = ProxyOwner.parse(showStatus: page("enabled", "/Users/lea/Library/Application Support/Yamoxy/privoxy"),
+                                 endpoint: e, home: "/Users/tom")
+        #expect(o.owner == .otherAccount("lea"))
+        #expect(o.filtering == true)
+        #expect(o.endpoint == e)
+    }
+
+    @Test func thisAccountAndPaused() {
+        let o = ProxyOwner.parse(showStatus: page("disabled", "/Users/lea/Library/Application Support/Yamoxy/privoxy"),
+                                 endpoint: e, home: "/Users/lea")
+        #expect(o.owner == .thisAccount)
+        #expect(o.filtering == false)
+        // Ancien dossier KidSafe : c'est toujours le compte qui compte.
+        let old = ProxyOwner.parse(showStatus: page("enabled", "/Users/lea/Library/Application Support/KidSafe/privoxy"),
+                                   endpoint: e, home: "/Users/lea")
+        #expect(old.owner == .thisAccount)
+    }
+
+    @Test func privoxyOutsideAccountsOrNotPrivoxy() {
+        let brew = ProxyOwner.parse(showStatus: page("enabled", "/opt/homebrew/etc/privoxy"), endpoint: e, home: "/Users/lea")
+        #expect(brew.owner == .otherPrivoxy && brew.filtering == true)
+        let other = ProxyOwner.parse(showStatus: "<html>Squid proxy /Users/lea/</html>", endpoint: e, home: "/Users/lea")
+        #expect(other.owner == .unknown && other.filtering == nil)
+    }
+}
