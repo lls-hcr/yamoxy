@@ -69,13 +69,13 @@ extension AppModel {
 
     /// Demande le mot de passe parent et le fait vérifier par le service. Vrai si l'action peut continuer.
     /// `fresh` : redemandé même déverrouillé, le service l'exige pour changer ou supprimer le mot de passe.
-    func serviceUnlock(fresh: Bool = false) -> Bool {
+    func serviceUnlock(fresh: Bool = false, reason: String? = nil) -> Bool {
         if child.reply?.canModify == true, !(fresh && hasPassword) { return true }
         guard child.reachable else { lastError = L("service.unreachable"); objectWillChange.send(); return false }
         guard hasPassword else { lastError = L("service.refused"); objectWillChange.send(); return false }
         while true {
-            let answer = askSecret(title: L("app.lock.title"), message: L(fresh ? "app.lock.confirm" : "app.lock.message"),
-                                   ok: L("app.lock.unlock"), extra: L("app.lock.forgot"))
+            let answer = askSecret(title: L("app.lock.title"), message: L(reason ?? (fresh ? "app.lock.confirm" : "app.lock.message")),
+                                   ok: L(fresh ? "app.lock.confirmButton" : "app.lock.unlock"), extra: L("app.lock.forgot"))
             if answer.extra {
                 if resetForgottenPassword() { return true }
                 continue
@@ -105,7 +105,7 @@ extension AppModel {
         guard viaService, hasPassword, on != adminsUnlocked else { return }
         if on {
             didResetPassword = false
-            guard serviceUnlock(fresh: true) else { objectWillChange.send(); return }
+            guard serviceUnlock(fresh: true, reason: "app.lock.confirm.admins") else { objectWillChange.send(); return }
             // « Mot de passe oublié ? » a remplacé ou supprimé le mot de passe : la case reste telle quelle.
             if didResetPassword { didResetPassword = false; objectWillChange.send(); return }
         }
@@ -167,9 +167,10 @@ extension AppModel {
             case .locked where attempt == 0:
                 // Mot de passe à changer ou à supprimer : la saisie a pu dater (fenêtres restées ouvertes), il est redemandé.
                 var fresh = false
+                var reason: String?
                 if case .setPassword = request { fresh = hasPassword }
-                if case .setAdminsUnlocked(true) = request { fresh = true }
-                guard serviceUnlock(fresh: fresh) else { objectWillChange.send(); return false }
+                if case .setAdminsUnlocked(true) = request { fresh = true; reason = "app.lock.confirm.admins" }
+                guard serviceUnlock(fresh: fresh, reason: reason) else { objectWillChange.send(); return false }
             case .tooSoon:
                 lastError = L("service.tooSoon", max(1, Int((r.retryAfter ?? Date()).timeIntervalSinceNow.rounded(.up))))
                 return false

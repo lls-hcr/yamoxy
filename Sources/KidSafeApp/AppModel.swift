@@ -425,12 +425,13 @@ final class AppModel: ObservableObject {
 
     /// Demande le mot de passe parent s'il y en a un. Renvoie vrai si l'action peut continuer.
     /// `fresh` : le redemande même déverrouillé (changer ou supprimer le mot de passe).
-    func requireUnlock(fresh: Bool = false) -> Bool {
-        if viaService { return serviceUnlock(fresh: fresh) }
+    /// `reason` : clé du message qui dit pour quelle action il est redemandé.
+    func requireUnlock(fresh: Bool = false, reason: String? = nil) -> Bool {
+        if viaService { return serviceUnlock(fresh: fresh, reason: reason) }
         guard let hash = catalog.parentPassword, fresh || isLocked else { return true }
         while true {
-            let answer = askSecret(title: L("app.lock.title"), message: L(fresh ? "app.lock.confirm" : "app.lock.message"),
-                                   ok: L("app.lock.unlock"), extra: L("app.lock.forgot"))
+            let answer = askSecret(title: L("app.lock.title"), message: L(reason ?? (fresh ? "app.lock.confirm" : "app.lock.message")),
+                                   ok: L(fresh ? "app.lock.confirmButton" : "app.lock.unlock"), extra: L("app.lock.forgot"))
             if answer.extra {
                 if resetForgottenPassword() { return true }
                 continue
@@ -457,7 +458,7 @@ final class AppModel: ObservableObject {
     /// Définir ou changer le mot de passe. S'il y en a déjà un, il est redemandé, même déverrouillé.
     func setPassword() {
         didResetPassword = false
-        guard requireUnlock(fresh: true) else { return }
+        guard requireUnlock(fresh: true, reason: "app.lock.confirm.change") else { return }
         // « Mot de passe oublié ? » a déjà proposé d'en choisir un nouveau ou de s'en passer.
         if didResetPassword { didResetPassword = false; return }
         chooseNewPassword()
@@ -662,7 +663,7 @@ final class AppModel: ObservableObject {
     /// Supprimer le mot de passe le redemande toujours, même déverrouillé.
     func removePassword() {
         didResetPassword = false
-        guard requireUnlock(fresh: true) else { return }
+        guard requireUnlock(fresh: true, reason: "app.lock.confirm.remove") else { return }
         if didResetPassword { didResetPassword = false; return }
         removePasswordUnlocked()
     }
