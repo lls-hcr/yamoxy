@@ -38,6 +38,14 @@
 <li>C'est fait. Un gecko apparaît en haut à droite de l'écran.</li>
 </ol>
 <div class="box tip"><b class="tag">Bon à savoir</b>Par défaut, Yamoxy bloque les contenus pour adultes. Le reste se règle dans <span class="ui">Réglages…</span>.</div>
+<h3>Protéger tous les comptes du Mac</h3>
+<p>Dans un compte administrateur, le menu du gecko propose <span class="ui">Protéger tous les comptes…</span>. Cliquez sur <span class="ui">Installer</span> : macOS demande votre autorisation, une seule fois. Comptez une minute, sans coupure d'internet.</p>
+<dl class="kv">
+<dt>Ce que ça change</dt><dd>Le filtre démarre avec le Mac et vaut pour tous les comptes. Il continue quand Yamoxy est fermé. Un compte standard ne peut ni l'arrêter, ni changer le proxy du Mac, ni lire les réglages.</dd>
+<dt>Compte administrateur</dt><dd>Tous les réglages, comme avant. Ils valent pour tout le Mac.</dd>
+<dt>Compte standard (enfant)</dt><dd>Un menu simple : l'état de la protection, et <span class="ui">Mode parent…</span>, qui demande le mot de passe parent pour mettre le filtre en pause ou autoriser un site. Il se reverrouille seul après 5 minutes.</dd>
+</dl>
+<div class="box ok"><b class="tag">Vous venez de la 0.9</b>La fenêtre s'ouvre toute seule après la mise à jour, dans un compte administrateur. Vos réglages sont repris.</div>
 </section>
 
 <section id="menu">
@@ -193,7 +201,7 @@
 </dl>
 <figure class="shot">{{shot:protection}}<figcaption>Protection contre les contournements</figcaption></figure>
 </div>
-<div class="box warn"><b class="tag">Plusieurs comptes</b>Le proxy vaut pour tout le Mac. Avec <em>Couper internet</em>, un compte où Yamoxy n'est pas ouvert n'a pas internet tant que le proxy est en place. Ouvrez aussi Yamoxy dans ce compte, ou retirez le proxy dans Réglages Système → Réseau → Wi-Fi → Détails → Proxys.</div>
+<div class="box warn"><b class="tag">Plusieurs comptes</b>Le proxy vaut pour tout le Mac. Utilisez <span class="ui">Protéger tous les comptes…</span> (section 1) : le filtre tourne alors pour chaque compte, que Yamoxy y soit ouvert ou non, et <em>Couper internet</em> n'est plus nécessaire. Firefox se verrouille alors sans mot de passe administrateur.</div>
 <h3>Mises à jour de Yamoxy</h3>
 <p>Yamoxy cherche les nouvelles versions chaque semaine. Il peut s'installer tout seul : téléchargement, vérification, relance. Vos réglages restent.</p>
 </section>
@@ -230,7 +238,7 @@
 <dt>Éditeur de Privoxy</dt><dd>Règles modifiables dans le navigateur. Se referme seul après 1 heure.</dd>
 <dt>user.action</dt><dd>Vos règles Privoxy. Vérifiées avant d'être appliquées.</dd>
 <dt>Journal</dt><dd>Enregistre les sites bloqués. Ouvrir dans Console, effacer.</dd>
-<dt>Exclusions</dt><dd>Domaines qui ne passent pas par le filtre (VPN d'entreprise…).</dd>
+<dt>Exclusions</dt><dd>Domaines qui ne passent pas par le filtre (VPN d'entreprise…). Les adresses locales (routeur, NAS, imprimante) vont toujours en direct.</dd>
 <dt>Dépannage</dt><dd>État, dossier, redémarrer ou réinitialiser Privoxy.</dd>
 </dl>
 <figure class="shot">{{shot:advanced}}<figcaption>Port, éditeur de Privoxy, règles personnelles</figcaption></figure>
@@ -261,9 +269,10 @@
 <tr><td><strong>Compte administrateur.</strong> L'enfant peut tout défaire : proxy, réglages, désinstallation.</td><td>Un compte standard pour l'enfant. Gardez le mot de passe administrateur pour vous.</td></tr>
 <tr><td><strong>VPN, extensions VPN, Tor.</strong> Une app VPN déjà installée, une extension VPN ou proxy dans Chrome, Edge ou Brave, le VPN intégré d'Opera, les fenêtres Tor de Brave, Tor Browser.</td><td>Catégorie <strong>Contournement</strong> : elle bloque le téléchargement et la plupart de ces services. Temps d'écran de macOS pour limiter les apps.</td></tr>
 <tr><td><strong>Apps qui ignorent le proxy.</strong> Certains jeux et messageries se connectent directement.</td><td>Temps d'écran : Réglages Système → Temps d'écran → Limites d'apps.</td></tr>
-<tr><td><strong>Arrêt forcé.</strong> Le filtrage continue, mais les horaires des réseaux sociaux restent figés jusqu'à la relance.</td><td>Le moniteur signale l'arrêt. Avec <em>Couper internet</em>, l'enfant n'a rien à y gagner.</td></tr>
-<tr><td><strong>Fichiers de Yamoxy.</strong> Les réglages sont dans le dossier de l'utilisateur. Un enfant averti, dans ce compte, peut les modifier.</td><td>Pas de parade complète aujourd'hui. Il faut des connaissances techniques ; le mot de passe parent protège l'app, pas ses fichiers.</td></tr>
-<tr><td><strong>Autres comptes du Mac.</strong> Yamoxy filtre quand il est ouvert dans la session.</td><td>Ouvrez Yamoxy dans chaque compte à protéger.</td></tr>
+<tr><td><strong>Arrêt forcé.</strong> Sans la protection de tous les comptes, le filtrage continue, mais les horaires des réseaux sociaux restent figés jusqu'à la relance.</td><td><span class="ui">Protéger tous les comptes…</span> (section 1) : fermer ou arrêter Yamoxy ne change plus rien.</td></tr>
+<tr><td><strong>Fichiers de Yamoxy.</strong> Sans la protection de tous les comptes, les réglages sont dans le dossier de l'utilisateur. Un enfant averti, dans ce compte, peut les modifier.</td><td><span class="ui">Protéger tous les comptes…</span> : les réglages sont alors hors de portée d'un compte standard.</td></tr>
+<tr><td><strong>Autres comptes du Mac.</strong> Sans la protection de tous les comptes, Yamoxy filtre quand il est ouvert dans la session.</td><td><span class="ui">Protéger tous les comptes…</span>, ou ouvrez Yamoxy dans chaque compte.</td></tr>
+<tr><td><strong>Mêmes réglages pour tous.</strong> Tous les comptes du Mac partagent les mêmes listes et horaires.</td><td>Pas encore de réglages par compte. <span class="ui">Mode parent…</span> permet une pause depuis le compte de l'enfant.</td></tr>
 <tr><td><strong>Nouvelle connexion</strong> (iPhone en USB, adaptateur réseau).</td><td>Vérifiez le gecko. Si besoin : <span class="ui">Général</span> → <span class="ui">Proxy</span> → <span class="ui">Configurer</span>.</td></tr>
 </table>
 <div class="box tip"><b class="tag">En pratique</b>Compte standard, mot de passe parent, catégorie Contournement, <em>Couper internet</em> et Firefox verrouillé ferment les contournements les plus courants.</div>
@@ -275,7 +284,9 @@
 <div class="faq"><b>Plus d'internet alors que Yamoxy est fermé ?</b>C'est <em>Couper internet quand Yamoxy est fermé</em>. Ouvrez Yamoxy : le filtrage et internet reviennent.</div>
 <div class="faq"><b>Un site est bloqué à tort ?</b>Ajoutez-le à la liste blanche (onglet Domaines).</div>
 <div class="faq"><b>Un site devrait être bloqué ?</b>Rechargez la page. Puis vérifiez avec <span class="ui">Tester Privoxy</span>.</div>
-<div class="faq"><b>Que se passe-t-il quand je quitte Yamoxy ?</b>Le filtrage s'arrête. Privoxy reste allumé en simple relais, sans rien bloquer, jusqu'à la fin de la session : les apps qui l'utilisaient (Claude, VS Code…) gardent internet. Yamoxy le reprend à son lancement.</div>
+<div class="faq"><b>« macOS n'applique pas le proxy de Yamoxy » ?</b>Un VPN qui prend tout le trafic, ou une connexion détachée de ses réglages. Coupez le VPN ; sinon, redémarrez le Mac.</div>
+<div class="faq"><b>Firefox affiche encore la règle après son retrait ?</b>Firefox ne lit ses règles qu'à son lancement. Quittez-le complètement, puis relancez-le.</div>
+<div class="faq"><b>Que se passe-t-il quand je quitte Yamoxy ?</b>Avec la protection de tous les comptes : rien, le filtre continue. Sinon : Le filtrage s'arrête. Privoxy reste allumé en simple relais, sans rien bloquer, jusqu'à la fin de la session : les apps qui l'utilisaient (Claude, VS Code…) gardent internet. Yamoxy le reprend à son lancement.</div>
 <div class="faq"><b>Le gecko n'apparaît pas ?</b>Barre de menus pleine. Double-cliquez sur Yamoxy dans Applications.</div>
 </section>
 
@@ -287,6 +298,7 @@
 <li>Dans l'app : <span class="ui">Général</span> → <span class="ui">Désinstaller Yamoxy…</span></li>
 </ul>
 <p>Le filtre est retiré, les réglages supprimés, l'app mise à la corbeille. Le mot de passe parent est demandé ; s'il est oublié, celui d'un administrateur du Mac suffit.</p>
+<div class="box warn"><b class="tag">Tous les comptes protégés</b>Ne glissez pas simplement l'app dans la corbeille : le filtre resterait en place. Désinstallez depuis un compte administrateur, par l'une de ces deux façons.</div>
 <div class="box ok"><b class="tag">Mise à jour</b>Pas besoin de désinstaller. Remplacez l'app, ou laissez Yamoxy se mettre à jour.</div>
 </section>
 

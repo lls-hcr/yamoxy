@@ -187,6 +187,95 @@ public enum BundledPrivoxy {
     }
 }
 
+/// Après la désinstallation du service : un Privoxy sans aucune règle reste sur le même port jusqu'au
+/// redémarrage du Mac. Le proxy du Mac est déjà retiré, mais des programmes ouverts avant (un terminal, un
+/// éditeur, une app qui a lu le proxy à son lancement) ont mémorisé cette adresse : sans relais, ils
+/// n'auraient plus internet jusqu'à leur relance. Il ne filtre rien et n'écoute que sur ce Mac.
+public enum UninstallRelay {
+    /// Dossier que macOS vide à chaque démarrage : rien ne reste après le redémarrage.
+    public static let systemDir = URL(fileURLWithPath: "/private/var/run/yamoxy-relay", isDirectory: true)
+
+    public static func binary(in dir: URL) -> URL { dir.appendingPathComponent("privoxy") }
+    public static func configFile(in dir: URL) -> URL { dir.appendingPathComponent("config") }
+
+    /// Configuration minimale : aucun fichier de règles, filtrage coupé, aucune commande à distance.
+    public static func config(port: Int, dir: URL) -> String {
+        ["confdir \(dir.path)",
+         "listen-address  127.0.0.1:\(port)",
+         "toggle 0",
+         "enable-remote-toggle 0",
+         "enable-remote-http-toggle 0",
+         "enable-edit-actions 0",
+         "buffer-limit 4096",
+         "forwarded-connect-retries 0",
+         "accept-intercepted-requests 0",
+         "keep-alive-timeout 5",
+         "tolerate-pipelining 1",
+         "socket-timeout 300"].joined(separator: "\n") + "\n"
+    }
+
+    /// Copie le programme Privoxy et écrit la configuration dans `dir`. Le relais reste à lancer (`start`).
+    /// `templates` : les pages d'erreur de Privoxy (site introuvable, connexion refusée) ; sans elles, il
+    /// répondrait par une erreur 500 à la place.
+    public static func prepare(binary source: URL, templates: URL? = nil, port: Int, dir: URL) throws -> PrivoxyController {
+        let fm = FileManager.default
+        try? fm.removeItem(at: dir)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        if let templates, fm.fileExists(atPath: templates.path) {
+            try? fm.copyItem(at: templates, to: dir.appendingPathComponent("templates"))
+        }
+        try fm.copyItem(at: source, to: binary(in: dir))
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary(in: dir).path)
+        try config(port: port, dir: dir).write(to: configFile(in: dir), atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: configFile(in: dir).path)
+        let c = PrivoxyController(binary: binary(in: dir), configFile: configFile(in: dir), host: "127.0.0.1", port: port,
+                                  useLaunchAgent: false)
+        c.detached = true
+        return c
+    }
+
+    /// Port d'un relais resté d'une désinstallation, s'il y en a un.
+    public static func leftoverPort(dir: URL) -> Int? {
+        let config = configFile(in: dir)
+        return FileManager.default.fileExists(atPath: config.path) ? SystemStatus.listenAddress(configFile: config).port : nil
+    }
+}
+
+/// Retrait du service système (0.10) par l'outil « Désinstaller Yamoxy » du .dmg, quand l'app ne peut plus le
+/// faire elle-même (app supprimée, service qui ne répond pas, mot de passe parent oublié).
+public enum ServiceRemoval {
+    /// Vrai si le service a laissé son dossier sur ce Mac.
+    public static func present(dir: URL = YamoxyService.systemDir) -> Bool {
+        FileManager.default.fileExists(atPath: dir.path)
+    }
+
+    /// Adresse du Privoxy du service, lue dans sa configuration (lisible par tous les comptes) : c'est vers elle
+    /// que pointe le proxy du Mac.
+    public static func endpoint(dir: URL = YamoxyService.systemDir) -> SystemStatus.Endpoint? {
+        let config = BundledPrivoxy.installDir(supportDir: dir).appendingPathComponent("config")
+        return FileManager.default.fileExists(atPath: config.path) ? SystemStatus.listenAddress(configFile: config) : nil
+    }
+
+    /// Commandes à lancer en administrateur : arrêter le service (sinon il remettrait le proxy du Mac), son
+    /// Privoxy, puis supprimer son dossier. Aucune n'échoue si la chose est déjà partie. Renvoie nil pour un
+    /// dossier qui n'est pas celui d'un service Yamoxy (rien n'est supprimé ailleurs).
+    public static func rootCommands(dir: URL = YamoxyService.systemDir) -> [[String]]? {
+        let path = dir.standardizedFileURL.path
+        guard dir.lastPathComponent == Brand.name, path.split(separator: "/").count >= 3, !path.contains("'") else { return nil }
+        let bin = BundledPrivoxy.installDir(supportDir: dir).appendingPathComponent("bin/privoxy").path
+        return [["/bin/sh", "-c",
+                 "/bin/launchctl bootout system/\(YamoxyService.label) 2>/dev/null; "
+                 + "/usr/bin/pkill -f '\(bin)' 2>/dev/null; "
+                 + "/bin/rm -rf '\(path)'; exit 0"]]
+    }
+
+    /// Les copies de Yamoxy capables de désinscrire le service de macOS (0.10 et suivantes). Une 0.9 ne connaît
+    /// pas cette commande : la lancer ouvrirait l'app.
+    public static func appsWithService(among apps: [URL]) -> [URL] {
+        apps.filter { FileManager.default.isExecutableFile(atPath: $0.appendingPathComponent("Contents/MacOS/YamoxyService").path) }
+    }
+}
+
 /// Remet le Mac dans son état d'origine. Partagé par l'app (Réglages → Désinstaller)
 /// et par l'outil « Désinstaller Yamoxy » du .dmg.
 public enum KidSafeUninstaller {

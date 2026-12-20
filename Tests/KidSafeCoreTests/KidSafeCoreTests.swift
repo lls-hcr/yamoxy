@@ -2420,3 +2420,89 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(back.recentBlock == nil)
     }
 }
+
+@Suite struct ServiceRemovalTests {
+    /// L'outil du .dmg arrête le service avant tout (sinon il remettrait le proxy), puis son Privoxy, puis son dossier.
+    @Test func rootCommandsStopTheServiceFirstAndOnlyTouchItsOwnFolder() throws {
+        let commands = try #require(ServiceRemoval.rootCommands(dir: URL(fileURLWithPath: "/Library/Application Support/Yamoxy")))
+        let script = try #require(commands.first?.last)
+        let bootout = try #require(script.range(of: "launchctl bootout system/app.kidsafe.KidSafe.service"))
+        let rm = try #require(script.range(of: "/bin/rm -rf '/Library/Application Support/Yamoxy'"))
+        #expect(bootout.lowerBound < rm.lowerBound)
+        #expect(script.contains("pkill -f '/Library/Application Support/Yamoxy/privoxy/bin/privoxy'"))
+        #expect(script.hasSuffix("exit 0"))
+        // Jamais un autre dossier, ni un chemin trop court ou piégé.
+        #expect(ServiceRemoval.rootCommands(dir: URL(fileURLWithPath: "/Library/Application Support")) == nil)
+        #expect(ServiceRemoval.rootCommands(dir: URL(fileURLWithPath: "/Yamoxy")) == nil)
+        #expect(ServiceRemoval.rootCommands(dir: URL(fileURLWithPath: "/tmp/x'; rm -rf ~ '/Yamoxy")) == nil)
+    }
+
+    @Test func theServicePortIsReadFromItsConfig() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("yamoxy-removal-\(UUID().uuidString)/Yamoxy")
+        defer { try? fm.removeItem(at: dir.deletingLastPathComponent()) }
+        #expect(!ServiceRemoval.present(dir: dir))
+        #expect(ServiceRemoval.endpoint(dir: dir) == nil)
+        let conf = BundledPrivoxy.installDir(supportDir: dir)
+        try fm.createDirectory(at: conf, withIntermediateDirectories: true)
+        try "listen-address  127.0.0.1:8129\n".write(to: conf.appendingPathComponent("config"), atomically: true, encoding: .utf8)
+        #expect(ServiceRemoval.present(dir: dir))
+        #expect(ServiceRemoval.endpoint(dir: dir)?.port == 8129)
+    }
+
+    /// Une app 0.9 ne connaît pas la commande de désinscription : la lancer l'ouvrirait.
+    @Test func onlyAppsThatContainTheServiceAreAsked() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("yamoxy-apps-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let old = root.appendingPathComponent("old/Yamoxy.app"), new = root.appendingPathComponent("new/Yamoxy.app")
+        for app in [old, new] { try fm.createDirectory(at: app.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true) }
+        let exe = new.appendingPathComponent("Contents/MacOS/YamoxyService")
+        try "#!/bin/sh\n".write(to: exe, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exe.path)
+        #expect(ServiceRemoval.appsWithService(among: [old, new]) == [new])
+    }
+}
+
+@Suite struct UninstallSessionsTests {
+    /// À la désinstallation, les apps des autres sessions sont fermées ; pas celle du compte qui désinstalle,
+    /// ni un autre programme, ni une autre copie de Yamoxy.
+    @Test func onlyOtherSessionsCopiesOfThisAppAreClosed() {
+        let exe = "/Applications/Yamoxy.app/Contents/MacOS/Yamoxy"
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        let procs = [
+            SessionCleanup.Proc(pid: 10, uid: 501, started: t, command: exe),
+            SessionCleanup.Proc(pid: 11, uid: 502, started: t, command: exe),
+            SessionCleanup.Proc(pid: 12, uid: 502, started: t, command: "/Applications/Safari.app/Contents/MacOS/Safari"),
+            SessionCleanup.Proc(pid: 13, uid: 503, started: t, command: "/Users/x/Desktop/Yamoxy.app/Contents/MacOS/Yamoxy"),
+        ]
+        #expect(SessionCleanup.appsToQuit(procs, appExecutable: exe, requestedBy: 501).map(\.pid) == [11])
+    }
+}
+
+@Suite struct UninstallRelayTests {
+    /// Le relais laissé par la désinstallation ne filtre rien, garde le port et ne lit aucun fichier de règles.
+    @Test func theRelayKeepsThePortAndLoadsNoRules() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("yamoxy-relay-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let source = root.appendingPathComponent("privoxy-source")
+        try "#!/bin/sh\n".write(to: source, atomically: true, encoding: .utf8)
+        let dir = root.appendingPathComponent("relais")
+        #expect(UninstallRelay.leftoverPort(dir: dir) == nil)
+
+        let controller = try UninstallRelay.prepare(binary: source, port: 8129, dir: dir)
+        #expect(controller.port == 8129)
+        #expect(controller.detached)
+        #expect(fm.isExecutableFile(atPath: UninstallRelay.binary(in: dir).path))
+        let config = try String(contentsOf: UninstallRelay.configFile(in: dir), encoding: .utf8)
+        #expect(config.contains("listen-address  127.0.0.1:8129"))
+        #expect(config.contains("toggle 0"))
+        #expect(!config.contains("actionsfile"))
+        #expect(!config.contains("filterfile"))
+        #expect(config.contains("enable-remote-toggle 0"))
+        #expect(UninstallRelay.leftoverPort(dir: dir) == 8129)
+    }
+}
+

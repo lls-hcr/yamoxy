@@ -195,8 +195,13 @@ final class Service: @unchecked Sendable {
         // des comptes en 0.9.
         let current = FileManager.default.fileExists(atPath: configPath)
             ? SystemStatus.listenAddress(configFile: URL(fileURLWithPath: configPath)).port : nil
+        // Réinstallation avant un redémarrage du Mac : le relais sans filtre laissé par la désinstallation est
+        // arrêté, et son port repris, pour que les programmes qui l'ont mémorisé soient de nouveau filtrés.
+        let relayPort = stopUninstallRelay()
         if let current, isOurs(port: current) || !PrivoxyController.isListening(host: "127.0.0.1", port: current) {
             port = current
+        } else if let relayPort, !PrivoxyController.isListening(host: "127.0.0.1", port: relayPort) {
+            port = relayPort
         } else if store.takesOverSystemProxy {
             port = BundledPrivoxy.freePort(preferred: BundledPrivoxy.port) ?? BundledPrivoxy.port
         } else {
@@ -561,6 +566,7 @@ final class Service: @unchecked Sendable {
                     reply.monitor = ServiceMonitor(counters: Monitor.countersNow(host: "127.0.0.1", port: port), lists: engine.loadStatus())
                 case .uninstall:
                     if let err = uninstall() { lastError = err; log(err); reply.error = .failed }
+                    else { quitOtherApps(requestedBy: client.uid) }
                 }
             }
             if !result.effects.isEmpty, !uninstalled { publish() }
@@ -599,7 +605,7 @@ final class Service: @unchecked Sendable {
     func uninstall() -> String? {
         guard Ctx.isRoot else {
             // Dossier de test : on vide seulement ce dossier.
-            controller?.stop(timeout: 2)
+            leaveRelay()
             uninstalled = true
             removeFiles()
             return nil
@@ -609,12 +615,68 @@ final class Service: @unchecked Sendable {
         }
         logic.store.takesOverSystemProxy = false
         if FirefoxPolicy.isInstalled { _ = FirefoxPolicy.setDirect(false) }
-        controller?.stop(timeout: 2)
-        controller = nil
+        leaveRelay()
         uninstalled = true
         removeFiles()
         log("Désinstallation : proxy retiré, fichiers supprimés")
         return nil
+    }
+
+    /// Dossier du relais de désinstallation (`UninstallRelay`) : celui du système, ou à côté du dossier de test.
+    static var relayDir: URL {
+        Ctx.isRoot ? UninstallRelay.systemDir
+            : Ctx.dir.deletingLastPathComponent().appendingPathComponent(Ctx.dir.lastPathComponent + "-relais", isDirectory: true)
+    }
+
+    /// Désinstallation : Privoxy est remplacé, sur le même port, par un relais sans aucune règle, qui reste
+    /// jusqu'au redémarrage du Mac. Si le relais ne peut pas être préparé, Privoxy est simplement arrêté.
+    func leaveRelay() {
+        let old = controller
+        controller = nil
+        let install = BundledPrivoxy.installDir(supportDir: Ctx.dir)
+        guard let relay = try? UninstallRelay.prepare(binary: install.appendingPathComponent("bin/privoxy"),
+                                                      templates: install.appendingPathComponent("templates"),
+                                                      port: port, dir: Self.relayDir) else {
+            old?.stop(timeout: 2)
+            log("Désinstallation : relais non préparé, Privoxy arrêté")
+            return
+        }
+        if Ctx.isRoot { relay.extraArguments = ["--user", YamoxyService.privoxyUser] }
+        old?.stop(timeout: 2)
+        log(relay.start(timeout: 4)
+            ? "Désinstallation : relais sans filtre laissé sur le port \(port), jusqu'au redémarrage du Mac"
+            : "Désinstallation : relais non démarré sur le port \(port)")
+    }
+
+    /// Arrête le relais resté d'une désinstallation et renvoie son port.
+    func stopUninstallRelay() -> Int? {
+        let dir = Self.relayDir
+        guard let relayPort = UninstallRelay.leftoverPort(dir: dir) else { return nil }
+        // Privoxy met parfois deux secondes à s'arrêter quand des connexions le traversent (vu sur un vrai Mac :
+        // le port était encore pris, le service en a choisi un autre, et les programmes qui avaient mémorisé
+        // l'adresse du relais ont perdu internet). Le relais n'a rien à sauvegarder : arrêt forcé après une
+        // demi-seconde, puis on attend que le port soit vraiment libre.
+        let pattern = UninstallRelay.binary(in: dir).path + " "
+        _ = Self.run("/usr/bin/pkill", ["-f", pattern])
+        var forced = false
+        for i in 0..<50 where PrivoxyController.isListening(host: "127.0.0.1", port: relayPort) {
+            if i == 5 { _ = Self.run("/usr/bin/pkill", ["-9", "-f", pattern]); forced = true }
+            usleep(100_000)
+        }
+        try? FileManager.default.removeItem(at: dir)
+        let free = !PrivoxyController.isListening(host: "127.0.0.1", port: relayPort)
+        log("Relais de désinstallation arrêté (port \(relayPort)\(forced ? ", arrêt forcé" : "")\(free ? "" : ", port encore pris"))")
+        return relayPort
+    }
+
+    /// Après une désinstallation : ferme les apps Yamoxy des autres sessions (voir `SessionCleanup.appsToQuit`).
+    func quitOtherApps(requestedBy uid: UInt32) {
+        guard Ctx.isRoot, let out = Self.run("/bin/ps", SessionCleanup.psArguments) else { return }
+        let exe = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/\(Brand.name)").path
+        for p in SessionCleanup.appsToQuit(SessionCleanup.parse(out), appExecutable: exe, requestedBy: uid) {
+            log("Désinstallation : app du compte \(p.uid) fermée (processus \(p.pid))")
+            kill(p.pid, SIGTERM)
+        }
     }
 
     /// Supprime le dossier du service (réglages, listes, Privoxy). Rappelé à la fin d'un travail encore en cours
@@ -650,6 +712,7 @@ final class Service: @unchecked Sendable {
                     let a = BlockAlert.visible(recentBlock, to: getuid(), consoleUID: Self.consoleUID(), now: Date())
                     log("Test : dernier blocage à montrer : \(a.map { "\($0.site) (\($0.reason))" } ?? "aucun")")
                 case "relaunch": log("Test : fin du service, Privoxy reste en marche"); exit(0)
+                case "uninstall": request = .uninstall
                 default: log("Test : commande inconnue « \(cmd) »")
                 }
                 if let request, let data = try? ServiceReply.encoder.encode(request) { _ = handle(data, client: me, session: &session) }

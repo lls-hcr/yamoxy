@@ -658,3 +658,5 @@ Langue : celle du système, ou KIDSAFE_LANG=fr|en.";
 "service.offer.restart" = "Service installé. Quittez puis rouvrez Yamoxy pour terminer.";
 "service.uninstall.failed" = "La désinstallation n'a pas pu commencer : %@";
 "service.login.help" = "Le gecko s'affiche dans la barre des menus à chaque ouverture de session. Le filtrage, lui, ne dépend pas de l'app : il est assuré par le service système.";
+"uninstaller.servicePrompt" = "Yamoxy protège tous les comptes de ce Mac. Pour le retirer, saisissez le nom et le mot de passe d'un administrateur.";
+"uninstaller.serviceFailed" = "Le service de Yamoxy n'a pas pu être retiré : Yamoxy n'a pas été désinstallé. %@";

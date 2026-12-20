@@ -26,6 +26,12 @@ public enum SessionCleanup {
     /// Arguments de `ps` dont `parse` lit la sortie (avec LC_ALL=C).
     public static let psArguments = ["-axo", "pid=,uid=,lstart=,command="]
 
+    /// Désinstallation : les apps Yamoxy ouvertes dans les AUTRES sessions n'ont plus rien à piloter et
+    /// afficheraient « le service ne répond pas ». Celle du compte qui désinstalle se ferme elle-même.
+    public static func appsToQuit(_ procs: [Proc], appExecutable: String, requestedBy uid: UInt32) -> [Proc] {
+        procs.filter { $0.command == appExecutable && $0.uid != uid }
+    }
+
     /// Une ligne : « 13333 502 Sat Dec 19 18:49:22 2026 /chemin/vers/programme arguments ».
     public static func parse(_ ps: String) -> [Proc] {
         let f = DateFormatter()

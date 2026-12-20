@@ -27,8 +27,13 @@ guard assumeYes || show(L("app.uninstall.title"), L("uninstaller.message"), butt
            style: .warning) == .alertFirstButtonReturn else { exit(0) }
 
 // 2. Mot de passe parent, s'il y en a un : sans lui, un enfant pourrait tout désinstaller.
-let paths = KidSafePaths.user
-if let hash = (try? Catalog.load(from: paths.catalogFile))?.parentPassword {
+/// Vrai une fois qu'un administrateur du Mac s'est authentifié à la place du mot de passe parent oublié.
+var adminOverride = false
+/// Dernier mot de passe parent accepté : essayé tel quel auprès du service, pour ne pas le redemander.
+var typedPassword: String?
+
+/// Demande le mot de passe parent (trois essais). « Mot de passe oublié » : un administrateur du Mac suffit.
+@MainActor func askParentPassword(_ verify: (String) -> Bool) {
     var ok = false
     for _ in 0..<3 {
         let field = NSSecureTextField(string: "")
@@ -40,15 +45,40 @@ if let hash = (try? Catalog.load(from: paths.catalogFile))?.parentPassword {
                 if !AdminShell.isCancel(err) { _ = show(L("app.lock.title"), L("app.lock.forgotFailed"), buttons: ["OK"], style: .warning) }
                 continue
             }
+            adminOverride = true
             ok = true; break
         }
         guard answer == .alertFirstButtonReturn else { exit(0) }
-        if hash.verify(field.stringValue) { ok = true; break }
+        if verify(field.stringValue) { typedPassword = field.stringValue; ok = true; break }
         NSSound.beep()
     }
     guard ok else {
         _ = show(L("app.lock.title"), L("uninstaller.badPassword"), buttons: ["OK"], style: .critical)
         exit(1)
+    }
+}
+
+let paths = KidSafePaths.user
+if let hash = (try? Catalog.load(from: paths.catalogFile))?.parentPassword {
+    askParentPassword { hash.verify($0) }
+}
+
+// 2 bis. Service système (0.10) : il filtre tout le Mac et garde son propre mot de passe parent, qu'il vérifie
+// lui-même. S'il ne répond pas (app supprimée…), c'est l'authentification d'un administrateur qui protège.
+let service = ServiceClient()
+let serviceStatus = try? service.send(.status, timeout: 4).get()
+var serviceUnlocked = false
+if let status = serviceStatus, !adminOverride {
+    func unlock(_ password: String) -> Bool {
+        (try? service.send(.unlock(password: password), timeout: 8).get())?.canModify == true
+    }
+    if status.canModify || !status.hasPassword {
+        serviceUnlocked = true
+    } else if let typedPassword, unlock(typedPassword) {
+        serviceUnlocked = true
+    } else {
+        askParentPassword(unlock)
+        serviceUnlocked = !adminOverride
     }
 }
 
@@ -69,6 +99,23 @@ if FileManager.default.fileExists(atPath: bundledConfig.path) {
     if !endpoints.contains(e) { endpoints.append(e) }
 }
 if let ext = PrivoxyInstaller.detectExternal() { endpoints.append(SystemStatus.listenAddress(configFile: ext.configFile)) }
+
+// Service système : d'abord par le service lui-même (il retire le proxy du Mac avant d'arrêter son Privoxy,
+// internet n'est jamais coupé). Il refuse à un compte non administrateur ou verrouillé.
+var serviceClean = false
+if serviceStatus != nil, serviceUnlocked,
+   case .success(let reply) = service.send(.uninstall, timeout: 30), reply.error == nil {
+    serviceClean = true
+}
+// Sinon, ou s'il reste quelque chose : en administrateur. Le service est arrêté en premier, pour qu'il ne
+// remette pas le proxy ; l'adresse de son Privoxy est lue avant que son dossier ne disparaisse.
+if let e = ServiceRemoval.endpoint(), !endpoints.contains(e) { endpoints.append(e) }
+if !serviceClean, serviceStatus != nil || ServiceRemoval.present(), let commands = ServiceRemoval.rootCommands() {
+    if let err = AdminShell.run(commands, prompt: L("uninstaller.servicePrompt")) {
+        _ = show(L("app.uninstall.title"), L("uninstaller.serviceFailed", AdminShell.isCancel(err) ? "" : err), buttons: ["OK"], style: .critical)
+        exit(1)
+    }
+}
 if let err = KidSafeUninstaller.perform(paths: paths, endpoints: endpoints, adminPrompt: L("app.proxy.adminPromptOff")) {
     _ = show(L("app.uninstall.title"), L("app.uninstall.proxyFailed", err), buttons: ["OK"], style: .critical)
     exit(1)
@@ -87,6 +134,23 @@ for dir in ["/Applications", NSHomeDirectory() + "/Applications", NSHomeDirector
     }
 }
 let toTrash = apps.filter { !$0.path.hasPrefix("/Volumes/") && !$0.path.contains("/.Trash/") }
+
+// Service système : le désinscrire de macOS (sinon il resterait dans « Ouverture » des Réglages Système et
+// repartirait au prochain démarrage). Seule l'app qui le contient peut le faire : on la lance le temps de
+// cette commande, avant de la mettre à la corbeille.
+if serviceStatus != nil || serviceClean {
+    for candidate in ServiceRemoval.appsWithService(among: Array(apps)) {
+        let p = Process()
+        p.executableURL = candidate.appendingPathComponent("Contents/MacOS/\(Brand.name)")
+        p.environment = ProcessInfo.processInfo.environment.merging(["KIDSAFE_SERVICE_CMD": "unregister"]) { _, new in new }
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { continue }
+        let end = Date().addingTimeInterval(15)
+        while p.isRunning && Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        if p.isRunning { p.terminate() } else { break }
+    }
+}
 if !toTrash.isEmpty {
     var done = false
     NSWorkspace.shared.recycle(Array(toTrash)) { _, _ in done = true }

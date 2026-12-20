@@ -38,6 +38,14 @@
 <li>Done. A gecko appears at the top right of the screen.</li>
 </ol>
 <div class="box tip"><b class="tag">Good to know</b>By default, Yamoxy blocks adult content. Everything else is in <span class="ui">Settings…</span>.</div>
+<h3>Protect every account on the Mac</h3>
+<p>In an administrator account, the gecko menu offers <span class="ui">Protect All Accounts…</span>. Click <span class="ui">Install</span>: macOS asks for your approval, once. Allow a minute, with no interruption of the internet connection.</p>
+<dl class="kv">
+<dt>What it changes</dt><dd>The filter starts with the Mac and applies to every account. It keeps running when Yamoxy is closed. A standard account cannot stop it, change the Mac's proxy or read the settings.</dd>
+<dt>Administrator account</dt><dd>All the settings, as before. They apply to the whole Mac.</dd>
+<dt>Standard account (child)</dt><dd>A simple menu: the protection status, and <span class="ui">Parent Mode…</span>, which asks for the parent password to pause the filter or allow a site. It locks by itself after 5 minutes.</dd>
+</dl>
+<div class="box ok"><b class="tag">Coming from 0.9</b>The window opens by itself after the update, in an administrator account. Your settings are kept.</div>
 </section>
 
 <section id="menu">
@@ -193,7 +201,7 @@
 </dl>
 <figure class="shot">{{shot:protection}}<figcaption>Protection against workarounds</figcaption></figure>
 </div>
-<div class="box warn"><b class="tag">Several accounts</b>The proxy applies to the whole Mac. With <em>Cut internet</em>, an account where Yamoxy isn't open has no internet while the proxy is set. Open Yamoxy in that account too, or remove the proxy in System Settings → Network → Wi-Fi → Details → Proxies.</div>
+<div class="box warn"><b class="tag">Several accounts</b>The proxy applies to the whole Mac. Use <span class="ui">Protect All Accounts…</span> (section 1): the filter then runs for every account, whether Yamoxy is open there or not, and <em>Cut internet</em> is no longer needed. Firefox is then locked without the administrator password.</div>
 <h3>Yamoxy updates</h3>
 <p>Yamoxy checks for new versions every week. It can install them by itself: download, check, relaunch. Your settings stay.</p>
 </section>
@@ -230,7 +238,7 @@
 <dt>Privoxy editor</dt><dd>Edit rules in the browser. Closes by itself after 1 hour.</dd>
 <dt>user.action</dt><dd>Your Privoxy rules. Checked before being applied.</dd>
 <dt>Log</dt><dd>Records blocked sites. Open in Console, clear.</dd>
-<dt>Exclusions</dt><dd>Domains that skip the filter (company VPN…).</dd>
+<dt>Exclusions</dt><dd>Domains that skip the filter (company VPN…). Local addresses (router, NAS, printer) always go direct.</dd>
 <dt>Troubleshooting</dt><dd>Status, folder, restart or reset Privoxy.</dd>
 </dl>
 <figure class="shot">{{shot:advanced}}<figcaption>Port, Privoxy editor, personal rules</figcaption></figure>
@@ -261,9 +269,10 @@
 <tr><td><strong>Administrator account.</strong> The child can undo everything: proxy, settings, uninstall.</td><td>A standard account for the child. Keep the administrator password to yourself.</td></tr>
 <tr><td><strong>VPNs, VPN extensions, Tor.</strong> A VPN app already installed, a VPN or proxy extension in Chrome, Edge or Brave, Opera's built-in VPN, Brave's Tor windows, Tor Browser.</td><td><strong>Bypass tools</strong> category: it blocks downloading them and most of these services. macOS Screen Time to limit apps.</td></tr>
 <tr><td><strong>Apps that ignore the proxy.</strong> Some games and messaging apps connect directly.</td><td>Screen Time: System Settings → Screen Time → App Limits.</td></tr>
-<tr><td><strong>Force quit.</strong> Filtering goes on, but social network schedules stay frozen until Yamoxy restarts.</td><td>The monitor reports it. With <em>Cut internet</em>, the child gains nothing from it.</td></tr>
-<tr><td><strong>Yamoxy's files.</strong> Settings are in the user's folder. A savvy child, in that account, can change them.</td><td>No complete answer today. It takes technical knowledge; the parent password protects the app, not its files.</td></tr>
-<tr><td><strong>Other accounts on the Mac.</strong> Yamoxy filters while it's open in the session.</td><td>Open Yamoxy in each account to protect.</td></tr>
+<tr><td><strong>Force quit.</strong> Without the protection of all accounts, filtering goes on, but social network schedules stay frozen until Yamoxy restarts.</td><td><span class="ui">Protect All Accounts…</span> (section 1): closing or stopping Yamoxy no longer changes anything.</td></tr>
+<tr><td><strong>Yamoxy's files.</strong> Without the protection of all accounts, settings are in the user's folder. A savvy child, in that account, can change them.</td><td><span class="ui">Protect All Accounts…</span>: the settings are then out of reach of a standard account.</td></tr>
+<tr><td><strong>Other accounts on the Mac.</strong> Without the protection of all accounts, Yamoxy filters while it's open in the session.</td><td><span class="ui">Protect All Accounts…</span>, or open Yamoxy in each account.</td></tr>
+<tr><td><strong>Same settings for everyone.</strong> All accounts on the Mac share the same lists and schedules.</td><td>No per-account settings yet. <span class="ui">Parent Mode…</span> allows a pause from the child's account.</td></tr>
 <tr><td><strong>New connection</strong> (iPhone over USB, network adapter).</td><td>Check the gecko. If needed: <span class="ui">General</span> → <span class="ui">Proxy</span> → <span class="ui">Set up</span>.</td></tr>
 </table>
 <div class="box tip"><b class="tag">In practice</b>A standard account, a parent password, the Bypass tools category, <em>Cut internet</em> and a locked Firefox close the most common workarounds.</div>
@@ -275,7 +284,9 @@
 <div class="faq"><b>No internet while Yamoxy is closed?</b>That's <em>Cut internet when Yamoxy is closed</em>. Open Yamoxy: filtering and internet come back.</div>
 <div class="faq"><b>A site is blocked by mistake?</b>Add it to the allowlist (Domains tab).</div>
 <div class="faq"><b>A site should be blocked?</b>Reload the page. Then check with <span class="ui">Test Privoxy</span>.</div>
-<div class="faq"><b>What happens when I quit Yamoxy?</b>Filtering stops. Privoxy stays on as a simple relay, blocking nothing, until the end of the session: apps that were using it (Claude, VS Code…) keep internet. Yamoxy takes it back when it starts.</div>
+<div class="faq"><b>"macOS is not applying Yamoxy's proxy"?</b>A VPN that takes all traffic, or a connection detached from its settings. Turn the VPN off; otherwise, restart the Mac.</div>
+<div class="faq"><b>Firefox still shows the policy after it was removed?</b>Firefox only reads its policies when it starts. Quit it completely, then open it again.</div>
+<div class="faq"><b>What happens when I quit Yamoxy?</b>With the protection of all accounts: nothing, the filter keeps running. Otherwise: Filtering stops. Privoxy stays on as a simple relay, blocking nothing, until the end of the session: apps that were using it (Claude, VS Code…) keep internet. Yamoxy takes it back when it starts.</div>
 <div class="faq"><b>The gecko doesn't appear?</b>The menu bar is full. Double-click Yamoxy in Applications.</div>
 </section>
 
@@ -287,6 +298,7 @@
 <li>In the app: <span class="ui">General</span> → <span class="ui">Uninstall Yamoxy…</span></li>
 </ul>
 <p>The filter is removed, settings deleted, the app moved to the Trash. The parent password is required; if it's forgotten, a Mac administrator's password is enough.</p>
+<div class="box warn"><b class="tag">All accounts protected</b>Do not just drag the app to the Trash: the filter would stay in place. Uninstall from an administrator account, in one of these two ways.</div>
 <div class="box ok"><b class="tag">Updating</b>No need to uninstall. Replace the app, or let Yamoxy update itself.</div>
 </section>
 
