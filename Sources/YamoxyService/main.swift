@@ -670,6 +670,7 @@ final class Service: @unchecked Sendable {
         case .setCatalog: return "setCatalog"
         case .setPassword: return "setPassword"
         case .setTakeover: return "setTakeover"
+        case .setAdminsUnlocked(let on): return "setAdminsUnlocked(\(on))"
         case .refreshLists: return "refreshLists"
         case .restartPrivoxy: return "restartPrivoxy"
         case .setFirefoxLock(let on): return "setFirefoxLock(\(on))"

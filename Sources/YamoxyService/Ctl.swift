@@ -70,6 +70,7 @@ func runCtl() -> Never {
         case "password": show(cmd, client.send(.setPassword(arg)))
         case "password-remove": show(cmd, client.send(.setPassword(nil)))
         case "takeover": show(cmd, client.send(.setTakeover(arg == "on")))
+        case "admins": show(cmd, client.send(.setAdminsUnlocked(arg == "unlocked")))
         case "logging":
             c.advanced.logBlocked = arg == "on"
             show(cmd, client.send(.setCatalog(c)))

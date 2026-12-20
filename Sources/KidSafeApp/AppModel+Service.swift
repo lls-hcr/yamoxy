@@ -97,6 +97,22 @@ extension AppModel {
         }
     }
 
+    /// Les comptes administrateur du Mac sont dispensés du mot de passe parent (choix du parent, service seulement).
+    var adminsUnlocked: Bool { viaService && child.reply?.adminsUnlocked == true }
+
+    /// Cocher la dispense demande le mot de passe parent, même déverrouillé ; la décocher, non.
+    func setAdminsUnlocked(_ on: Bool) {
+        guard viaService, hasPassword, on != adminsUnlocked else { return }
+        if on {
+            didResetPassword = false
+            guard serviceUnlock(fresh: true) else { objectWillChange.send(); return }
+            // « Mot de passe oublié ? » a remplacé ou supprimé le mot de passe : la case reste telle quelle.
+            if didResetPassword { didResetPassword = false; objectWillChange.send(); return }
+        }
+        servicePush(.setAdminsUnlocked(on))
+        objectWillChange.send()
+    }
+
     /// « Mot de passe oublié ? » : macOS authentifie un administrateur, puis l'outil du service, lancé en root,
     /// supprime le mot de passe parent. Le parent en choisit ensuite un nouveau, ou s'en passe.
     func serviceResetForgottenPassword() -> Bool {
@@ -152,6 +168,7 @@ extension AppModel {
                 // Mot de passe à changer ou à supprimer : la saisie a pu dater (fenêtres restées ouvertes), il est redemandé.
                 var fresh = false
                 if case .setPassword = request { fresh = hasPassword }
+                if case .setAdminsUnlocked(true) = request { fresh = true }
                 guard serviceUnlock(fresh: fresh) else { objectWillChange.send(); return false }
             case .tooSoon:
                 lastError = L("service.tooSoon", max(1, Int((r.retryAfter ?? Date()).timeIntervalSinceNow.rounded(.up))))

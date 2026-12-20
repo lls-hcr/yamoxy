@@ -100,6 +100,7 @@ struct Screenshotter {
             windowShot(tab: 3, "service-general", into: dir)
             windowShot(tab: 4, "service-advanced", into: dir)
             windowShot(tab: 3, "service-protection", scrollTo: "protection", keepTop: 372, into: dir)
+            windowShot(tab: 3, "service-password", scrollTo: "password", into: dir)
             model.loadDemoService(locked: true)
             shoot(AnyView(MenuShot()), "service-menu-locked", width: 330, into: dir)
             model.loadDemoService(protection: .problem(.proxyNotSet))

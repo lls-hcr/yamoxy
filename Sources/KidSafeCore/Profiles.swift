@@ -24,6 +24,10 @@ public struct ProfileStore: Codable, Sendable, Equatable {
     /// Vrai quand le service règle lui-même le proxy du Mac. Faux tant que la reprise depuis la 0.9 n'est
     /// pas faite : le service tourne alors sans toucher au proxy (premiers tests de la 0.10).
     public var takesOverSystemProxy: Bool
+    /// Choix du parent : les comptes administrateur du Mac modifient Yamoxy sans le mot de passe parent
+    /// (les comptes standard le demandent toujours). Faux par défaut : sur un Mac à un seul compte, partagé
+    /// avec l'enfant, le mot de passe ne protégerait plus rien.
+    public var adminsUnlocked: Bool = false
 
     public struct Profile: Codable, Sendable, Equatable, Identifiable {
         public var id: String
@@ -110,7 +114,9 @@ public struct ProfileStore: Codable, Sendable, Equatable {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
-    private enum CodingKeys: String, CodingKey { case version, profiles, assignments, defaultProfileID, parentPassword, takesOverSystemProxy }
+    private enum CodingKeys: String, CodingKey {
+        case version, profiles, assignments, defaultProfileID, parentPassword, takesOverSystemProxy, adminsUnlocked
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -120,5 +126,6 @@ public struct ProfileStore: Codable, Sendable, Equatable {
                   parentPassword: try c.decodeIfPresent(PasswordHash.self, forKey: .parentPassword),
                   takesOverSystemProxy: try c.decodeIfPresent(Bool.self, forKey: .takesOverSystemProxy) ?? false,
                   version: try c.decodeIfPresent(Int.self, forKey: .version) ?? 1)
+        adminsUnlocked = try c.decodeIfPresent(Bool.self, forKey: .adminsUnlocked) ?? false
     }
 }

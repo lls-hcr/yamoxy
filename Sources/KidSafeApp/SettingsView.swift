@@ -428,7 +428,14 @@ struct GeneralTab: View {
                     Button(model.hasPassword ? L("app.password.change") : L("app.password.set")) { model.setPassword() }
                     if model.hasPassword { Button(L("app.password.remove")) { model.removePassword() } }
                 }
+                // Avec le service (tous les comptes protégés) : le mot de passe peut ne viser que les comptes standard.
+                if model.viaService, model.hasPassword {
+                    Toggle(L("app.password.adminsUnlocked"),
+                           isOn: Binding(get: { model.adminsUnlocked }, set: { model.setAdminsUnlocked($0) }))
+                    Text(L("app.password.adminsUnlocked.help")).font(.caption).foregroundStyle(.secondary)
+                }
             }
+            .id("password")
             ProtectionSettings()
             Section(L("app.general.proxy")) {
                 LabeledContent(L("app.general.privoxy")) {

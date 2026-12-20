@@ -1958,6 +1958,59 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(l.store.parentPassword == nil)
     }
 
+    @Test func adminsCanBeExemptedFromTheParentPassword() {
+        var l = logic(password: "secret")
+        var a = ServiceSession(), c = ServiceSession()
+        // Par défaut : un administrateur est verrouillé comme tout le monde.
+        #expect(!l.handle(.status, client: admin, session: &a, at: t0).reply.canModify)
+        #expect(l.handle(.status, client: admin, session: &a, at: t0).reply.adminsUnlocked == false)
+        // Cocher la case : réservé à un administrateur qui vient de saisir le mot de passe.
+        #expect(l.handle(.setAdminsUnlocked(true), client: admin, session: &a, at: t0).reply.error == .locked)
+        _ = l.handle(.unlock(password: "secret"), client: child, session: &c, at: t0)
+        #expect(l.handle(.setAdminsUnlocked(true), client: child, session: &c, at: t0).reply.error == .adminOnly)
+        _ = l.handle(.unlock(password: "secret"), client: admin, session: &a, at: t0)
+        let stale = t0.addingTimeInterval(ParentLock.proofDuration + 1)
+        #expect(l.handle(.setAdminsUnlocked(true), client: admin, session: &a, at: stale).reply.error == .locked)
+        let on = l.handle(.setAdminsUnlocked(true), client: admin, session: &a, at: t0)
+        #expect(on.reply.error == nil && on.effects == [.save] && on.reply.adminsUnlocked == true)
+
+        // Une nouvelle connexion d'administrateur modifie sans mot de passe ; un compte standard, non.
+        var later = ServiceSession(), kid = ServiceSession()
+        let day = t0.addingTimeInterval(86_400)
+        #expect(l.handle(.status, client: admin, session: &later, at: day).reply.canModify)
+        var cat = Catalog.default
+        cat.blockedDomains = ["exemple.test"]
+        #expect(l.handle(.setCatalog(cat), client: admin, session: &later, at: day).reply.error == nil)
+        #expect(!l.handle(.status, client: child, session: &kid, at: day).reply.canModify)
+        #expect(l.handle(.setCatalog(.default), client: child, session: &kid, at: day).reply.error == .locked)
+        // Le mot de passe lui-même reste protégé : le changer ou le supprimer le redemande, même pour l'administrateur.
+        #expect(l.handle(.setPassword(nil), client: admin, session: &later, at: day).reply.error == .locked)
+        #expect(l.handle(.setPassword("autre"), client: admin, session: &later, at: day).reply.error == .locked)
+        // Décocher : sans saisie. L'administrateur est de nouveau verrouillé.
+        #expect(l.handle(.setAdminsUnlocked(false), client: admin, session: &later, at: day).reply.error == nil)
+        #expect(!l.handle(.status, client: admin, session: &later, at: day).reply.canModify)
+    }
+
+    @Test func removingThePasswordResetsTheAdminExemption() {
+        var l = logic(password: "secret")
+        var a = ServiceSession()
+        _ = l.handle(.unlock(password: "secret"), client: admin, session: &a, at: t0)
+        _ = l.handle(.setAdminsUnlocked(true), client: admin, session: &a, at: t0)
+        _ = l.handle(.setPassword(nil), client: admin, session: &a, at: t0)
+        #expect(l.store.parentPassword == nil && l.store.adminsUnlocked == false)
+        // Sans mot de passe, il n'y a rien à dispenser.
+        #expect(l.handle(.setAdminsUnlocked(true), client: admin, session: &a, at: t0).reply.error == .invalid)
+        // Un nouveau mot de passe repart verrouillé pour tous, et les anciens fichiers de réglages se lisent toujours.
+        _ = l.handle(.setPassword("neuf"), client: admin, session: &a, at: t0)
+        var fresh = ServiceSession()
+        #expect(!l.handle(.status, client: admin, session: &fresh, at: t0).reply.canModify)
+        let data = try! JSONEncoder().encode(l.store)
+        var json = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+        json.removeValue(forKey: "adminsUnlocked")
+        let old = try! JSONDecoder().decode(ProfileStore.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(old.adminsUnlocked == false)
+    }
+
     @Test func aFreshProofComesOnlyFromTypingThePassword() {
         let hash = PasswordHash.make("secret", iterations: 1_000)
         var lock = ParentLock()

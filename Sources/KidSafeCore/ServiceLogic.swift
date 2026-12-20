@@ -17,6 +17,9 @@ public enum ServiceRequest: Codable, Sendable, Equatable {
     case setPassword(String?)
     /// Le service prend (ou rend) la main sur le proxy du Mac. Réservé aux administrateurs.
     case setTakeover(Bool)
+    /// Dispenser (ou non) les comptes administrateur du mot de passe parent. Réservé aux administrateurs ;
+    /// l'activer demande le mot de passe saisi à l'instant, comme pour le changer.
+    case setAdminsUnlocked(Bool)
     /// Télécharger et réappliquer les listes maintenant. Autorisé pour tout compte, au plus une fois par minute.
     case refreshLists
     /// Redémarrer Privoxy (coupe les connexions en cours).
@@ -83,6 +86,8 @@ public struct ServiceReply: Codable, Sendable, Equatable {
     public var monitor: ServiceMonitor?
     /// Réponse à `recentBlock` (remplie par le service) : nil s'il n'y a rien à montrer à ce compte.
     public var recentBlock: BlockAlert?
+    /// Les comptes administrateur sont dispensés du mot de passe parent (nil : service plus ancien).
+    public var adminsUnlocked: Bool?
 
     public init(error: ServiceError?, hasPassword: Bool, canModify: Bool, retryAfter: Date?, profileName: String,
                 catalog: Catalog?, status: YamoxyService.Status?, blocks: [BlockLog.Entry]? = nil, monitor: ServiceMonitor? = nil,
@@ -175,17 +180,23 @@ public struct ServiceLogic: Sendable {
     /// « Mot de passe oublié ? », après authentification d'un administrateur par macOS).
     public func canModify(client: ServiceClientInfo, session: ServiceSession, at now: Date) -> Bool {
         if client.uid == 0 { return true }
-        if let pw = store.parentPassword { return !session.lock.isLocked(password: pw, at: now) }
+        if let pw = store.parentPassword {
+            // Choix du parent : un administrateur du Mac n'a pas à saisir le mot de passe parent.
+            if store.adminsUnlocked, client.isAdmin { return true }
+            return !session.lock.isLocked(password: pw, at: now)
+        }
         return client.isAdmin
     }
 
     public func reply(client: ServiceClientInfo, session: ServiceSession, at now: Date, error: ServiceError? = nil) -> ServiceReply {
         let allowed = canModify(client: client, session: session, at: now)
         let profile = store.profile(forAccount: nil)
-        return ServiceReply(error: error, hasPassword: store.parentPassword != nil, canModify: allowed,
-                            retryAfter: throttle.canTry(at: now) ? nil : throttle.blockedUntil,
-                            profileName: profile.name, catalog: allowed || client.isAdmin ? profile.catalog : nil, status: nil,
-                            blocks: nil, monitor: nil)
+        var r = ServiceReply(error: error, hasPassword: store.parentPassword != nil, canModify: allowed,
+                             retryAfter: throttle.canTry(at: now) ? nil : throttle.blockedUntil,
+                             profileName: profile.name, catalog: allowed || client.isAdmin ? profile.catalog : nil, status: nil,
+                             blocks: nil, monitor: nil)
+        r.adminsUnlocked = store.adminsUnlocked
+        return r
     }
 
     public mutating func handle(_ request: ServiceRequest, client: ServiceClientInfo, session: inout ServiceSession,
@@ -225,6 +236,7 @@ public struct ServiceLogic: Sendable {
             let trimmed = new?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if trimmed.isEmpty {
                 store.parentPassword = nil
+                store.adminsUnlocked = false   // un prochain mot de passe repart verrouillé pour tous
                 // Comme dans l'app : sans mot de passe, « couper internet quand Yamoxy est fermé » s'éteint.
                 for p in store.profiles { store.update(profileID: p.id) { $0.blockWhenClosed = false } }
                 session.lock.lock()
@@ -232,6 +244,16 @@ public struct ServiceLogic: Sendable {
             }
             store.parentPassword = PasswordHash.make(trimmed, iterations: hashIterations)
             session.lock.unlockByParent(at: now)   // celui qui vient de le choisir reste déverrouillé
+            return done(nil, [.save])
+
+        case .setAdminsUnlocked(let on):
+            guard client.isAdmin || client.uid == 0 else { return done(.adminOnly) }
+            guard store.parentPassword != nil else { return done(.invalid) }   // sans mot de passe, rien à dispenser
+            guard canModify(client: client, session: session, at: now) else { return done(.locked) }
+            guard store.adminsUnlocked != on else { return done() }
+            // L'activer affaiblit le mot de passe : il faut venir de le saisir. Le désactiver ne demande rien de plus.
+            if on, client.uid != 0, !session.lock.hasFreshProof(at: now) { return done(.locked) }
+            store.adminsUnlocked = on
             return done(nil, [.save])
 
         case .setTakeover(let on):
