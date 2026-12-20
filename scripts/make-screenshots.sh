@@ -11,8 +11,9 @@ scripts/build-app.sh >/dev/null
 TMP="$(mktemp -d)"
 # nom dans le guide : rendu de l'app (KIDSAFE_SHOTS_ALERTS=1 ajoute ceux du service et du compte enfant)
 SHOTS="menu:service-menu setup:setup-offer setup-done:setup-done child-menu:child-protected parent-mode:child-parent-mode
+accounts:service-accounts account-follows:service-scope-follows account-rules:service-scope-lists
 lists:lists list-info:list-info splash:splash block-setting:block-setting social:social domains:domains
-general:service-general protection:service-protection monitor:monitor dashboard:dashboard advanced:service-advanced"
+general:service-general protection:service-protection monitor:monitor dashboard:dashboard-accounts advanced:service-advanced"
 for L in fr en; do
   open -W -n --env KIDSAFE_SCREENSHOTS="$TMP/$L" --env KIDSAFE_SHOTS_ALERTS=1 --env KIDSAFE_LANG=$L \
        --env KIDSAFE_SUPPORT_DIR="$TMP/support" --env KIDSAFE_DEFAULTS_SUITE=app.kidsafe.screenshots build/Yamoxy.app

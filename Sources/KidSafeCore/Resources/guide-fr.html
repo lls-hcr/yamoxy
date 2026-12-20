@@ -13,6 +13,7 @@
 <ol class="toc">
 <li><a href="#installer">Installer</a></li>
 <li><a href="#tous-les-comptes">Protéger tous les comptes du Mac</a></li>
+<li><a href="#comptes">Un réglage par compte</a></li>
 <li><a href="#menu">La barre de menus</a></li>
 <li><a href="#listes">Bloquer des catégories</a></li>
 <li><a href="#site-bloque">Quand un site est bloqué</a></li>
@@ -60,13 +61,13 @@
 <h3>Ce qui change</h3>
 <dl class="kv">
 <dt>Le filtre</dt><dd>Il démarre avec le Mac, avant toute ouverture de session, et vaut pour tous les comptes. Il continue quand Yamoxy est fermé ou quitté.</dd>
-<dt>Compte administrateur</dt><dd>Tous les réglages, comme avant. Ils valent pour tout le Mac : une pause ou un site autorisé s'applique à chaque compte.</dd>
+<dt>Compte administrateur</dt><dd>Tous les réglages, comme avant. Ils valent pour tout le Mac, sauf pour un compte qui a ses propres réglages (section 3).</dd>
 <dt>Compte standard (enfant)</dt><dd>Un menu simple. Impossible d'arrêter le filtre, de changer le proxy du Mac ou de lire les réglages.</dd>
 <dt>Mises à jour</dt><dd>Le filtre reste en marche pendant que Yamoxy se met à jour. Les sessions ouvertes des autres comptes passent seules à la nouvelle version.</dd>
 </dl>
 <div class="box warn"><b class="tag">Compte de l'enfant</b>Donnez à votre enfant un compte macOS <strong>standard</strong>. Un compte administrateur voit tous les réglages et peut tout défaire.</div>
 <h3>Dans le compte de votre enfant</h3>
-<p>Le gecko affiche l'état de la protection et les réseaux sociaux bloqués en ce moment. Quand un site est bloqué, le message de Yamoxy s'affiche aussi dans ce compte (section 5).</p>
+<p>Le gecko affiche l'état de la protection et les réseaux sociaux bloqués en ce moment. Quand un site est bloqué, le message de Yamoxy s'affiche aussi dans ce compte (section 6).</p>
 <div class="pair">
 <figure class="shot small">{{shot:child-menu}}<figcaption>Le menu dans le compte d'un enfant</figcaption></figure>
 <figure class="shot small">{{shot:parent-mode}}<figcaption>Le Mode parent, avec votre mot de passe</figcaption></figure>
@@ -76,16 +77,55 @@
 <ol class="steps">
 <li>Menu du gecko → <span class="ui">Mode parent…</span></li>
 <li>Saisissez le <strong>mot de passe parent</strong>.</li>
-<li>Choisissez <span class="ui">Désactivation temporaire</span> (de 30 secondes à 1 heure) ou <span class="ui">Autoriser un site…</span>. Les deux valent pour tout le Mac.</li>
+<li>Choisissez <span class="ui">Désactivation temporaire</span> (de 30 secondes à 1 heure) ou <span class="ui">Autoriser un site…</span>. La pause vaut pour tout le Mac ; le site autorisé aussi, sauf si ce compte a ses propres réglages (section 3).</li>
 <li>Cliquez sur <span class="ui">Verrouiller maintenant</span> quand vous avez fini. Sinon, le Mode parent se reverrouille seul après 5 minutes.</li>
 </ol>
-<div class="box warn"><b class="tag">Mot de passe parent</b>Sans mot de passe parent, le Mode parent n'est pas disponible dans le compte de l'enfant. Définissez-le depuis votre compte : <span class="ui">Réglages</span> → <span class="ui">Général</span> → <span class="ui">Définir un mot de passe…</span> (section 8).</div>
+<div class="box warn"><b class="tag">Mot de passe parent</b>Sans mot de passe parent, le Mode parent n'est pas disponible dans le compte de l'enfant. Définissez-le depuis votre compte : <span class="ui">Réglages</span> → <span class="ui">Général</span> → <span class="ui">Définir un mot de passe…</span> (section 9).</div>
 <h3>Si vous cliquez sur « Plus tard »</h3>
-<p>Yamoxy filtre comme avant : seulement tant qu'il est ouvert dans une session. L'offre reste en tête du menu du gecko. Pour tout retirer, voir Désinstaller (section 14).</p>
+<p>Yamoxy filtre comme avant : seulement tant qu'il est ouvert dans une session. L'offre reste en tête du menu du gecko. Pour tout retirer, voir Désinstaller (section 15).</p>
+</section>
+
+<section id="comptes">
+<div class="sec-head"><span class="num">3</span><h2>Un réglage par compte</h2></div>
+<p class="lead">Depuis la version 0.11. Choisissez les comptes à filtrer, et donnez à chaque enfant ses propres listes, horaires et sites. Tout se règle depuis un compte administrateur.</p>
+<div class="box tip"><b class="tag">Avant de commencer</b>Protégez d'abord tous les comptes du Mac (section 2). Le mot de passe parent est demandé, s'il y en a un.</div>
+<h3>Choisir les comptes filtrés</h3>
+<div class="split">
+<div>
+<p><span class="ui">Réglages</span> → <span class="ui">Général</span> → <span class="ui">Comptes de ce Mac</span>. Chaque compte a une case <span class="ui">Filtré</span>.</p>
+<ul>
+<li>Tous les comptes sont cochés au départ, y compris un compte créé plus tard.</li>
+<li>Décochez un compte pour ne pas le filtrer : le vôtre, par exemple.</li>
+<li>Dans un compte non filtré, le gecko est gris et son menu indique <span class="ui">Compte non filtré</span>.</li>
+</ul>
+<div class="box warn"><b class="tag">À l'écran</b>Le filtrage suit le compte affiché à l'écran. Tant qu'un compte non filtré est à l'écran, les sessions restées ouvertes derrière lui ne sont pas filtrées non plus.</div>
+</div>
+<figure class="shot">{{shot:accounts}}<figcaption>Une case « Filtré » par compte</figcaption></figure>
+</div>
+<h3>Des réglages différents pour un compte</h3>
+<p>Un compte suit les réglages du Mac, tant que vous ne lui en créez pas d'autres.</p>
+<ol class="steps">
+<li>En haut de la fenêtre des réglages, ouvrez le menu <span class="ui">Réglages de</span> et choisissez le compte.</li>
+<li>Cliquez sur <span class="ui">Créer les réglages de…</span>. Ils partent d'une copie de ceux du Mac.</li>
+<li>Réglez ses onglets <span class="ui">Listes</span>, <span class="ui">Réseaux sociaux</span> et <span class="ui">Domaines</span>. Le menu affiche alors <em>(réglages propres)</em> à côté de son nom.</li>
+<li>Pour revenir en arrière : <span class="ui">Reprendre les réglages du Mac</span>. Ses réglages propres sont effacés.</li>
+</ol>
+<div class="pair">
+<figure class="shot small">{{shot:account-follows}}<figcaption>Un compte qui suit les réglages du Mac</figcaption></figure>
+<figure class="shot small">{{shot:account-rules}}<figcaption>Un compte avec ses propres listes</figcaption></figure>
+</div>
+<dl class="kv">
+<dt>Propre au compte</dt><dd>Les listes cochées, les réseaux sociaux et leurs horaires, les sites bloqués et autorisés, le mode strict.</dd>
+<dt>Commun à tout le Mac</dt><dd>La pause, le mot de passe parent, la mise à jour des listes, le niveau d'une liste, les listes ajoutées, et le reste des onglets Général et Avancé.</dd>
+<dt>Quand ils s'appliquent</dt><dd>Dès que le compte passe à l'écran, sans téléchargement ni coupure d'internet. À la fenêtre d'ouverture de session, ce sont les réglages du Mac.</dd>
+<dt>Mode parent</dt><dd>Dans le compte d'un enfant qui a ses réglages, <span class="ui">Autoriser un site…</span> vaut pour lui seul. La pause vaut pour tout le Mac.</dd>
+</dl>
+<h3>Ce qui a été bloqué, par compte</h3>
+<p>Le mode détaillé du moniteur montre les blocages de chaque compte (section 10).</p>
 </section>
 
 <section id="menu">
-<div class="sec-head"><span class="num">3</span><h2>La barre de menus</h2></div>
+<div class="sec-head"><span class="num">4</span><h2>La barre de menus</h2></div>
 <p class="lead">Tout part du gecko, en haut à droite de l'écran : bien visible quand le filtrage est actif, grisé sinon.</p>
 <div class="split narrow">
 <div>
@@ -93,6 +133,7 @@
 <ul>
 <li><strong>Vert</strong> : protection active.</li>
 <li><strong>Orange</strong> : protection incomplète. La raison s'affiche, avec un bouton pour corriger.</li>
+<li><strong>Gris</strong> : filtrage en pause, ou compte non filtré (section 3).</li>
 </ul>
 <h3>Filtrage</h3>
 <p>L'interrupteur met le filtrage en pause : plus rien n'est bloqué, et Privoxy s'affiche « disabled » sur http://p.p. Rien n'est supprimé. Un clic le relance.</p>
@@ -111,7 +152,7 @@
 </section>
 
 <section id="listes">
-<div class="sec-head"><span class="num">4</span><h2>Bloquer des catégories</h2></div>
+<div class="sec-head"><span class="num">5</span><h2>Bloquer des catégories</h2></div>
 <p class="lead">Onglet <span class="ui">Listes</span>. Cochez, c'est appliqué en quelques secondes.</p>
 <div class="split">
 <div>
@@ -149,7 +190,7 @@
 </section>
 
 <section id="site-bloque">
-<div class="sec-head"><span class="num">5</span><h2>Quand un site est bloqué</h2></div>
+<div class="sec-head"><span class="num">6</span><h2>Quand un site est bloqué</h2></div>
 <p class="lead">Ce que voit l'enfant, et comment Yamoxy l'explique.</p>
 <p>Presque tous les sites sont chiffrés (<code>https://</code>). Le navigateur n'affiche alors pas la page de Yamoxy, mais son propre message d'erreur. C'est normal : le site est bien bloqué.</p>
 <table>
@@ -178,7 +219,7 @@
 </section>
 
 <section id="reseaux">
-<div class="sec-head"><span class="num">6</span><h2>Réseaux sociaux et horaires</h2></div>
+<div class="sec-head"><span class="num">7</span><h2>Réseaux sociaux et horaires</h2></div>
 <p class="lead">Onglet <span class="ui">Réseaux sociaux</span>. Un réglage par réseau : TikTok, Instagram, YouTube, Snapchat…</p>
 <div class="split">
 <div>
@@ -196,7 +237,7 @@
 </section>
 
 <section id="domaines">
-<div class="sec-head"><span class="num">7</span><h2>Bloquer ou autoriser un site</h2></div>
+<div class="sec-head"><span class="num">8</span><h2>Bloquer ou autoriser un site</h2></div>
 <p class="lead">Onglet <span class="ui">Domaines</span>. Deux colonnes.</p>
 <div class="split">
 <div>
@@ -211,12 +252,12 @@
 </section>
 
 <section id="general">
-<div class="sec-head"><span class="num">8</span><h2>Réglages généraux</h2></div>
+<div class="sec-head"><span class="num">9</span><h2>Réglages généraux</h2></div>
 <p class="lead">Onglet <span class="ui">Général</span>.</p>
 <div class="split">
 <div>
 <dl class="kv">
-<dt>Mode strict</dt><dd>Tout est bloqué, sauf la liste blanche. Pour les plus jeunes.</dd>
+<dt>Mode strict</dt><dd>Tout est bloqué, sauf la liste blanche. Pour les plus jeunes. Il peut se régler pour un seul compte (section 3).</dd>
 <dt>Mise à jour des listes</dt><dd>De jamais à chaque semaine. Par défaut : chaque jour.</dd>
 <dt>Mot de passe parent</dt><dd>Protège les réglages, la pause et Quitter.</dd>
 <dt>Site bloqué</dt><dd>Un message à l'écran indique le site et la raison. Un même site au plus une fois toutes les 10 minutes.</dd>
@@ -243,7 +284,7 @@
 </section>
 
 <section id="moniteur">
-<div class="sec-head"><span class="num">9</span><h2>Le moniteur</h2></div>
+<div class="sec-head"><span class="num">10</span><h2>Le moniteur</h2></div>
 <p class="lead">Menu → <span class="ui">Moniteur</span>. Une petite fenêtre avec les chiffres clés.</p>
 <div class="split narrow">
 <div>
@@ -261,12 +302,13 @@
 </div>
 <h3>Mode détaillé</h3>
 <p>Une page locale avec graphiques et tableaux : blocages par heure et par jour, sites les plus bloqués, catégories, événements.</p>
+<p>Quand tous les comptes sont protégés, la ligne <span class="ui">Blocages de</span> permet de choisir <span class="ui">Tous les comptes</span> ou un seul. Un blocage est attribué au compte qui était à l'écran à ce moment-là. Cette page montre l'activité de tous les comptes : le mot de passe parent est demandé, s'il y en a un.</p>
 <div class="box tip"><b class="tag">Événements</b>Yamoxy note s'il a été arrêté sans passer par <span class="ui">Quitter</span> (arrêt forcé, plantage, coupure de courant), et si son ouverture au démarrage a été désactivée dans Réglages Système. Le moniteur l'affiche pendant une semaine.</div>
-<figure class="shot wide">{{shot:dashboard}}<figcaption>Le mode détaillé</figcaption></figure>
+<figure class="shot wide">{{shot:dashboard}}<figcaption>Le mode détaillé, pour un compte</figcaption></figure>
 </section>
 
 <section id="avance">
-<div class="sec-head"><span class="num">10</span><h2>Réglages avancés</h2></div>
+<div class="sec-head"><span class="num">11</span><h2>Réglages avancés</h2></div>
 <p class="lead">Onglet <span class="ui">Avancé</span>. Pour utilisateurs avertis. Mot de passe parent demandé.</p>
 <div class="split">
 <dl class="kv">
@@ -283,22 +325,22 @@
 </section>
 
 <section id="conseils">
-<div class="sec-head"><span class="num">11</span><h2>Conseils</h2></div>
+<div class="sec-head"><span class="num">12</span><h2>Conseils</h2></div>
 <p class="lead">Pour une protection solide.</p>
 <ul class="check">
 <li>Un <strong>compte macOS standard</strong> pour l'enfant, pas administrateur.</li>
 <li>Un <strong>mot de passe parent</strong>.</li>
 <li><strong>Ouverture au démarrage</strong> activée.</li>
 <li>Catégorie <strong>Contournement</strong> cochée : elle bloque VPN et proxys.</li>
-<li><strong>Couper internet quand Yamoxy est fermé</strong> (section 8).</li>
-<li>Firefox : proxy <strong>verrouillé</strong> (section 8).</li>
+<li><strong>Couper internet quand Yamoxy est fermé</strong> (section 9).</li>
+<li>Firefox : proxy <strong>verrouillé</strong> (section 9).</li>
 <li>Un coup d'œil au <strong>moniteur</strong> de temps en temps : il signale les arrêts inattendus.</li>
 </ul>
-<div class="box tip"><b class="tag">Bon à savoir</b>Un site bloqué affiche une erreur de connexion, et Yamoxy un message (section 5). C'est normal : Yamoxy filtre par domaine, sans lire vos pages.</div>
+<div class="box tip"><b class="tag">Bon à savoir</b>Un site bloqué affiche une erreur de connexion, et Yamoxy un message (section 6). C'est normal : Yamoxy filtre par domaine, sans lire vos pages.</div>
 </section>
 
 <section id="limites">
-<div class="sec-head"><span class="num">12</span><h2>Limites</h2></div>
+<div class="sec-head"><span class="num">13</span><h2>Limites</h2></div>
 <p class="lead">Yamoxy rend le contournement difficile, pas impossible. Ce qu'il ne couvre pas, et les parades.</p>
 <table>
 <tr><th>Limite</th><th>Parade</th></tr>
@@ -308,14 +350,14 @@
 <tr><td><strong>Arrêt forcé.</strong> Sans la protection de tous les comptes, le filtrage continue, mais les horaires des réseaux sociaux restent figés jusqu'à la relance.</td><td><span class="ui">Protéger tous les comptes…</span> (section 2) : fermer ou arrêter Yamoxy ne change plus rien.</td></tr>
 <tr><td><strong>Fichiers de Yamoxy.</strong> Sans la protection de tous les comptes, les réglages sont dans le dossier de l'utilisateur. Un enfant averti, dans ce compte, peut les modifier.</td><td><span class="ui">Protéger tous les comptes…</span> : les réglages sont alors hors de portée d'un compte standard.</td></tr>
 <tr><td><strong>Autres comptes du Mac.</strong> Sans la protection de tous les comptes, Yamoxy filtre quand il est ouvert dans la session.</td><td><span class="ui">Protéger tous les comptes…</span>, ou ouvrez Yamoxy dans chaque compte.</td></tr>
-<tr><td><strong>Mêmes réglages pour tous.</strong> Tous les comptes du Mac partagent les mêmes listes et horaires.</td><td>Pas encore de réglages par compte. <span class="ui">Mode parent…</span> permet une pause depuis le compte de l'enfant.</td></tr>
+<tr><td><strong>Sessions en arrière-plan.</strong> Le filtrage et les réglages suivent le compte affiché à l'écran, pas chaque session ouverte.</td><td>Fermez la session de l'enfant plutôt que de la laisser ouverte derrière un compte non filtré. Ou laissez tous les comptes cochés <span class="ui">Filtré</span> (section 3).</td></tr>
 <tr><td><strong>Nouvelle connexion</strong> (iPhone en USB, adaptateur réseau).</td><td>Vérifiez le gecko. Si besoin : <span class="ui">Général</span> → <span class="ui">Proxy</span> → <span class="ui">Configurer</span>.</td></tr>
 </table>
 <div class="box tip"><b class="tag">En pratique</b>Compte standard, mot de passe parent, catégorie Contournement, <em>Couper internet</em> et Firefox verrouillé ferment les contournements les plus courants.</div>
 </section>
 
 <section id="problemes">
-<div class="sec-head"><span class="num">13</span><h2>Problèmes fréquents</h2></div>
+<div class="sec-head"><span class="num">14</span><h2>Problèmes fréquents</h2></div>
 <div class="faq"><b>Plus d'internet ?</b>Yamoxy corrige seul en quelques secondes. Sinon : <span class="ui">Général</span> → <span class="ui">Retirer le proxy</span>, ou quittez Yamoxy.</div>
 <div class="faq"><b>Plus d'internet alors que Yamoxy est fermé ?</b>C'est <em>Couper internet quand Yamoxy est fermé</em>. Ouvrez Yamoxy : le filtrage et internet reviennent.</div>
 <div class="faq"><b>Un site est bloqué à tort ?</b>Ajoutez-le à la liste blanche (onglet Domaines).</div>
@@ -323,11 +365,12 @@
 <div class="faq"><b>« macOS n'applique pas le proxy de Yamoxy » ?</b>Un VPN qui prend tout le trafic, ou une connexion détachée de ses réglages. Coupez le VPN ; sinon, redémarrez le Mac.</div>
 <div class="faq"><b>Firefox affiche encore la règle après son retrait ?</b>Firefox ne lit ses règles qu'à son lancement. Quittez-le complètement, puis relancez-le.</div>
 <div class="faq"><b>Que se passe-t-il quand je quitte Yamoxy ?</b>Avec la protection de tous les comptes : rien, le filtre continue. Sinon : Le filtrage s'arrête. Privoxy reste allumé en simple relais, sans rien bloquer, jusqu'à la fin de la session : les apps qui l'utilisaient (Claude, VS Code…) gardent internet. Yamoxy le reprend à son lancement.</div>
+<div class="faq"><b>Le gecko est gris : « Compte non filtré » ?</b>La case <span class="ui">Filtré</span> de ce compte est décochée : <span class="ui">Réglages</span> → <span class="ui">Général</span> → <span class="ui">Comptes de ce Mac</span> (section 3).</div>
 <div class="faq"><b>Le gecko n'apparaît pas ?</b>Barre de menus pleine. Double-cliquez sur Yamoxy dans Applications.</div>
 </section>
 
 <section id="desinstaller">
-<div class="sec-head"><span class="num">14</span><h2>Désinstaller</h2></div>
+<div class="sec-head"><span class="num">15</span><h2>Désinstaller</h2></div>
 <p class="lead">Deux façons, même résultat.</p>
 <ul>
 <li>Dans le <code>.dmg</code> : double-cliquez sur <strong>Désinstaller Yamoxy</strong>.</li>
@@ -339,7 +382,7 @@
 </section>
 
 <section id="vie-privee">
-<div class="sec-head"><span class="num">15</span><h2>Confidentialité</h2></div>
+<div class="sec-head"><span class="num">16</span><h2>Confidentialité</h2></div>
 <p class="lead">Vos données restent sur votre Mac.</p>
 <ul>
 <li>Aucune donnée personnelle envoyée.</li>
