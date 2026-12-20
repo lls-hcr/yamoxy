@@ -41,27 +41,15 @@ struct MonitorView: View {
                 Spacer()
                 Toggle(L("mon.pin"), isOn: $model.monitorPinned).toggleStyle(.checkbox).font(.caption)
             }
-            HStack(spacing: 8) {
-                Button {
-                    model.openDashboard()
-                } label: {
-                    HStack {
-                        Image(systemName: "chart.bar.xaxis")
-                        Text(L("mon.details"))
-                        if model.monitorBusy { ProgressView().controlSize(.small) }
-                    }
-                    .frame(maxWidth: .infinity)
+            Button {
+                model.openDashboard()
+            } label: {
+                HStack {
+                    Image(systemName: "chart.bar.xaxis")
+                    Text(L("mon.details"))
+                    if model.monitorBusy { ProgressView().controlSize(.small) }
                 }
-                // Plusieurs comptes : la même page, ouverte sur les blocages d'un compte.
-                if model.viaService, model.macAccounts.count > 1 {
-                    Menu(L("mon.details.account")) {
-                        ForEach(model.macAccounts) { account in
-                            Button(account.fullName) { model.openDashboard(account: account.name) }
-                        }
-                    }
-                    .fixedSize()
-                    .help(L("mon.details.account.help"))
-                }
+                .frame(maxWidth: .infinity)
             }
             .controlSize(.large)
             .padding(.top, 10)

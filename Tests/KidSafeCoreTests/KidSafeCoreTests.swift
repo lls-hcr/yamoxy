@@ -3055,27 +3055,31 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
     }
 }
 
-/// 0.11 : la page détaillée peut s'ouvrir sur les blocages d'un compte (« Par compte » du moniteur).
+/// 0.11 : sur un Mac à plusieurs comptes, le choix du compte est en tête de la page détaillée.
 @Suite struct DashboardAccountChoiceTests {
-    private func page(selected: Int, accounts: Int) -> String {
+    private func page(accounts: Int, logEnabled: Bool = true) -> String {
         let empty = Monitor.summary(from: Monitor.activity([]), index: nil)
-        var input = Dashboard.Input(counters: nil, domainsOnLists: 0, summary: empty, logEnabled: true, version: "0.11.0",
-                                    accounts: (0..<accounts).map { ("Compte \($0)", empty) })
-        input.selected = selected
-        return Dashboard.html(input)
+        return Dashboard.html(.init(counters: nil, domainsOnLists: 0, summary: empty, logEnabled: logEnabled, version: "0.11.0",
+                                    accounts: (0..<accounts).map { ("Compte \($0)", empty) }))
     }
 
-    @Test func opensOnTheChosenAccount() {
-        #expect(page(selected: 2, accounts: 2).contains("else if(2>0)show(2);"))
-        // Tous les comptes, ou un rang hors limites : la première vue, sans rien forcer.
-        #expect(page(selected: 0, accounts: 2).contains("else if(0>0)show(0);"))
-        #expect(page(selected: 9, accounts: 2).contains("else if(2>0)show(2);"))
-        #expect(page(selected: -1, accounts: 2).contains("else if(0>0)show(0);"))
+    @Test func theChoiceComesBeforeTheFigures() throws {
+        let html = page(accounts: 2)
+        let choice = try #require(html.range(of: "class=\"scopes\""))
+        let tiles = try #require(html.range(of: "class=\"tiles\""))
+        #expect(choice.lowerBound < tiles.lowerBound)
+        // Chaque vue a ses tuiles : celles du Mac pour « Tous les comptes », celles du compte sinon.
+        #expect(html.components(separatedBy: "class=\"tiles\"").count == 4)
+        #expect(html.contains("pendant que Compte 1 était à l'écran"))
     }
 
     @Test func aMacWithOneAccountHasNoChoice() {
-        #expect(!page(selected: 1, accounts: 0).contains("class=\"scopes\""))
-        #expect(page(selected: 1, accounts: 2).contains("class=\"scopes\""))
+        #expect(!page(accounts: 0).contains("class=\"scopes\""))
+        #expect(page(accounts: 2).contains("class=\"scopes\""))
+    }
+
+    @Test func withoutTheLogAnAccountShowsNoFigure() {
+        #expect(page(accounts: 1, logEnabled: false).contains("<div class=\"tv\">—</div>"))
     }
 }
 
@@ -3249,7 +3253,7 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(scoped.contains("class=\"scopes\"") && scoped.contains("Tous les comptes"))
         #expect(scoped.contains("href=\"#s1\">Lou &lt;3</a>") && scoped.contains("href=\"#s2\">Sacha</a>"))   // nom échappé
         #expect(scoped.contains("id=\"s0\">") && scoped.contains("id=\"s1\" hidden>") && scoped.contains("id=\"s2\" hidden>"))
-        #expect(scoped.contains("pendant que Lou &lt;3 était à l'écran : 2 sur 7 jours"))
+        #expect(scoped.contains("pendant que Lou &lt;3 était à l'écran"))
         #expect(!scoped.contains("http://") && !scoped.contains("https://"))   // page autonome, aucun appel externe
     }
 }

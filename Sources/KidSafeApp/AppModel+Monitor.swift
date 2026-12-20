@@ -46,12 +46,8 @@ extension AppModel {
     /// Génère la page détaillée (fichier HTML autonome) et l'ouvre dans le navigateur.
     /// `open` : ouvre la page dans le navigateur. Faux pour le bouton « Actualiser » de la page :
     /// le fichier est réécrit sur place et la page se recharge elle-même.
-    /// `account` : compte dont la page montre d'abord les blocages (bouton « Par compte » du moniteur).
-    func openDashboard(open: Bool = true, account: String? = nil) {
+    func openDashboard(open: Bool = true) {
         guard !monitorBusy, let e = endpoint else { return }
-        // « Actualiser » recrée la page sur place : elle garde le compte choisi à l'ouverture.
-        if open { dashboardAccount = account }
-        let wanted = dashboardAccount
         // Avec le service, le journal est tenu par lui : il envoie les blocages comptés, pour tout le Mac et par
         // compte. C'est l'activité de tous les comptes : le mot de passe parent est demandé s'il y en a un.
         var activity: ServiceActivity?
@@ -69,7 +65,6 @@ extension AppModel {
             let index = dir.map { Monitor.CategoryIndex(confDir: $0) }
             var summary = Monitor.summarize(entries, index: index)
             var accounts: [(name: String, summary: Monitor.Summary)] = []
-            var selected = 0
             if let activity {
                 summary = Monitor.summary(from: activity.all, index: index)
                 // Tous les comptes du Mac, dans l'ordre des Réglages, même sans blocage : le choix est toujours là.
@@ -78,12 +73,9 @@ extension AppModel {
                 let listed = (names.count > 1 ? names : []) + gone
                 let none = Monitor.activity([])
                 accounts = listed.map { ($0.full, Monitor.summary(from: activity.accounts[$0.short] ?? none, index: index)) }
-                if let wanted, let i = listed.firstIndex(where: { $0.short == wanted }) { selected = i + 1 }
             }
-            var input = Dashboard.Input(counters: counters, domainsOnLists: domains, summary: summary,
-                                        logEnabled: logOn, version: version, events: events, accounts: accounts)
-            input.selected = selected
-            let html = Dashboard.html(input)
+            let html = Dashboard.html(.init(counters: counters, domainsOnLists: domains, summary: summary,
+                                            logEnabled: logOn, version: version, events: events, accounts: accounts))
             let ok = (try? html.write(to: out, atomically: true, encoding: .utf8)) != nil
             await MainActor.run {
                 self.monitorBusy = false

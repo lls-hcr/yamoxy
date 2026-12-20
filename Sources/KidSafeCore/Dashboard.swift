@@ -14,8 +14,6 @@ public enum Dashboard {
         public var generatedAt = Date()
         /// Blocages de chaque compte (nom affiché), en plus de ceux de tout le Mac (`summary`). Vide : pas de choix.
         public var accounts: [(name: String, summary: Monitor.Summary)]
-        /// Vue affichée à l'ouverture : 0 pour tous les comptes, sinon le rang du compte dans `accounts`, plus un.
-        public var selected = 0
         public init(counters: Monitor.Counters?, domainsOnLists: Int, summary: Monitor.Summary, logEnabled: Bool, version: String,
                     events: [EventLog.Event] = [], accounts: [(name: String, summary: Monitor.Summary)] = []) {
             self.counters = counters; self.domainsOnLists = domainsOnLists; self.summary = summary
@@ -61,36 +59,47 @@ public enum Dashboard {
 
         let stamp = time(d.generatedAt, .dateTime.day().month(.abbreviated).hour().minute())
         // Bouton « Actualiser » : demande à Yamoxy de réécrire ce fichier (lien yamoxy://), puis recharge la page.
-        var body = """
-        <div class="snap"><span>\(esc(L("mon.snapshot", stamp)))</span>
+        let refresh = """
         <a class="btn" href="yamoxy://dashboard/refresh" title="\(esc(L("mon.refresh.help")))"
-           onclick="this.textContent='\(esc(L("mon.refreshing")))';setTimeout(function(){location.reload()},2500)">↻ \(esc(L("mon.refresh")))</a></div>
-        <div class="tiles">\(tiles)</div>
+           onclick="this.textContent='\(esc(L("mon.refreshing")))';setTimeout(function(){location.reload()},2500)">↻ \(esc(L("mon.refresh")))</a>
         """
-        if !d.logEnabled {
-            body += "<p class=\"note\">\(esc(L("mon.logOff")))</p>"
-        }
+        let logOff = d.logEnabled ? "" : "<p class=\"note\">\(esc(L("mon.logOff")))</p>"
+        var body = ""
         if d.accounts.isEmpty {
             body += """
+            <div class="snap"><span>\(esc(L("mon.snapshot", stamp)))</span>\(refresh)</div>
+            <div class="tiles">\(tiles)</div>
+            \(logOff)
             \(charts(s))
             <p class="src">\(esc(L("mon.fromLog")))</p>
             <section><h2>\(esc(L("mon.events")))</h2>\(events(d.events, locale: loc))</section>
             \(latest(s))
             """
         } else {
-            // Un choix « Tous les comptes / chaque compte » ; le compte choisi reste affiché après « Actualiser ».
-            let scopes = [(name: L("mon.scope.all"), summary: s, note: "")] + d.accounts.map {
-                (name: $0.name, summary: $0.summary,
-                 note: L("mon.scope.note", $0.name, formatCount($0.summary.perDay.map(\.count).reduce(0, +))))
+            // Plusieurs comptes : le choix est en tête de page, dans la barre d'« Actualiser », et tout ce qui
+            // suit vaut pour le compte choisi. Il reste affiché après « Actualiser » (ancre de l'adresse).
+            /// Tuiles d'un compte, tirées du journal : les compteurs de Privoxy ne se répartissent pas par compte.
+            func accountTiles(_ name: String, _ s: Monitor.Summary) -> String {
+                let sub = L("mon.acc.sub", name)
+                func count(_ n: Int) -> String { d.logEnabled ? formatCount(n) : "—" }
+                let top = s.topDomains.first
+                let last = s.recent.max { $0.date < $1.date }
+                return tile(L("mon.acc.day"), count(s.perHour.map(\.count).reduce(0, +)), sub, "hl")
+                    + tile(L("mon.acc.week"), count(s.perDay.map(\.count).reduce(0, +)), sub, "hl")
+                    + tile(L("mon.acc.top"), top?.host ?? "—", top.map { L("mon.acc.top.sub", formatCount($0.count)) } ?? "", "txt")
+                    + tile(L("mon.last"), last?.host ?? "—",
+                           last.map { time($0.date, .dateTime.day().month(.abbreviated).hour().minute()) } ?? "", "txt")
             }
-            body += "<div class=\"scopes\"><span class=\"scl\">\(esc(L("mon.scope.label")))</span>"
+            let scopes = [(name: L("mon.scope.all"), tiles: tiles, summary: s)]
+                + d.accounts.map { (name: $0.name, tiles: accountTiles($0.name, $0.summary), summary: $0.summary) }
+            body += "<div class=\"snap\"><div class=\"scopes\">"
             for (i, scope) in scopes.enumerated() {
                 body += "<a class=\"sc\(i == 0 ? " on" : "")\" href=\"#s\(i)\">\(esc(scope.name))</a>"
             }
-            body += "</div>"
+            body += "</div><span class=\"snapr\"><span title=\"\(esc(L("mon.snapshot", stamp)))\">\(esc(L("mon.snapshot.short", stamp)))</span>\(refresh)</span></div>"
             for (i, scope) in scopes.enumerated() {
                 body += "<div class=\"scope\" id=\"s\(i)\"\(i == 0 ? "" : " hidden")>"
-                if !scope.note.isEmpty { body += "<p class=\"note\">\(esc(scope.note))</p>" }
+                body += "<div class=\"tiles\">\(scope.tiles)</div>\(logOff)"
                 body += charts(scope.summary) + latest(scope.summary) + "</div>"
             }
             body += """
@@ -98,7 +107,7 @@ public enum Dashboard {
             <section><h2>\(esc(L("mon.events")))</h2>\(events(d.events, locale: loc))</section>
             <script>(function(){var t=document.querySelectorAll('.sc'),p=document.querySelectorAll('.scope');
             function show(i){p.forEach(function(e,k){e.hidden=k!==i});t.forEach(function(e,k){e.classList.toggle('on',k===i)})}
-            var m=/^#s(\\d+)$/.exec(location.hash);if(m&&+m[1]<p.length)show(+m[1]);else if(\(min(max(d.selected, 0), d.accounts.count))>0)show(\(min(max(d.selected, 0), d.accounts.count)));
+            var m=/^#s(\\d+)$/.exec(location.hash);if(m&&+m[1]<p.length)show(+m[1]);
             t.forEach(function(e,k){e.addEventListener('click',function(v){v.preventDefault();history.replaceState(null,'','#s'+k);show(k)})})})();</script>
             """
         }
