@@ -103,7 +103,8 @@ struct MenuBarHint: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(nsImage: GeckoShape.symbol(active: model.isProtected, size: 14)).renderingMode(.template)
-            Text(model.isProtected ? L("app.status.protected") : L("app.status.notProtected")).fontWeight(.semibold)
+            Text(model.isProtected ? L("app.status.protected")
+                 : model.accountUnfiltered ? L("account.unfiltered.title") : L("app.status.notProtected")).fontWeight(.semibold)
             Text("·")
             Text(L("app.hint.menuBar"))
             Spacer()

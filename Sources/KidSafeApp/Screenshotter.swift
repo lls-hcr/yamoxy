@@ -93,7 +93,8 @@ struct Screenshotter {
             // Comme au vrai premier lancement : la fenêtre s'ouvre avant que les comptes soient lus.
             let loaded = model.macAccounts
             model.macAccounts = []
-            panelShot(from: nil, to: nil, "setup-panel-offer", accountsAfter: Array(loaded.prefix(2)), into: dir)
+            let longName = [MacAccount(name: "camille", fullName: "Camille Martin-Lefebvre", isAdmin: true, isCurrent: true), loaded[1]]
+            panelShot(from: nil, to: nil, "setup-panel-offer", accountsAfter: longName, into: dir)
             panelShot(from: .settings, to: .done, "setup-panel-done-two", into: dir)
             model.macAccounts = loaded
             model.setupStep = .handover

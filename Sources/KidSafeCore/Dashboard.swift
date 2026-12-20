@@ -14,6 +14,8 @@ public enum Dashboard {
         public var generatedAt = Date()
         /// Blocages de chaque compte (nom affiché), en plus de ceux de tout le Mac (`summary`). Vide : pas de choix.
         public var accounts: [(name: String, summary: Monitor.Summary)]
+        /// Vue affichée à l'ouverture : 0 pour tous les comptes, sinon le rang du compte dans `accounts`, plus un.
+        public var selected = 0
         public init(counters: Monitor.Counters?, domainsOnLists: Int, summary: Monitor.Summary, logEnabled: Bool, version: String,
                     events: [EventLog.Event] = [], accounts: [(name: String, summary: Monitor.Summary)] = []) {
             self.counters = counters; self.domainsOnLists = domainsOnLists; self.summary = summary
@@ -96,7 +98,7 @@ public enum Dashboard {
             <section><h2>\(esc(L("mon.events")))</h2>\(events(d.events, locale: loc))</section>
             <script>(function(){var t=document.querySelectorAll('.sc'),p=document.querySelectorAll('.scope');
             function show(i){p.forEach(function(e,k){e.hidden=k!==i});t.forEach(function(e,k){e.classList.toggle('on',k===i)})}
-            var m=/^#s(\\d+)$/.exec(location.hash);if(m&&+m[1]<p.length)show(+m[1]);
+            var m=/^#s(\\d+)$/.exec(location.hash);if(m&&+m[1]<p.length)show(+m[1]);else if(\(min(max(d.selected, 0), d.accounts.count))>0)show(\(min(max(d.selected, 0), d.accounts.count)));
             t.forEach(function(e,k){e.addEventListener('click',function(v){v.preventDefault();history.replaceState(null,'','#s'+k);show(k)})})})();</script>
             """
         }

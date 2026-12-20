@@ -41,25 +41,31 @@ struct MonitorView: View {
                 Spacer()
                 Toggle(L("mon.pin"), isOn: $model.monitorPinned).toggleStyle(.checkbox).font(.caption)
             }
-            Button {
-                model.openDashboard()
-            } label: {
-                HStack {
-                    Image(systemName: "chart.bar.xaxis")
-                    Text(L("mon.details"))
-                    if model.monitorBusy { ProgressView().controlSize(.small) }
+            HStack(spacing: 8) {
+                Button {
+                    model.openDashboard()
+                } label: {
+                    HStack {
+                        Image(systemName: "chart.bar.xaxis")
+                        Text(L("mon.details"))
+                        if model.monitorBusy { ProgressView().controlSize(.small) }
+                    }
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity)
+                // Plusieurs comptes : la même page, ouverte sur les blocages d'un compte.
+                if model.viaService, model.macAccounts.count > 1 {
+                    Menu(L("mon.details.account")) {
+                        ForEach(model.macAccounts) { account in
+                            Button(account.fullName) { model.openDashboard(account: account.name) }
+                        }
+                    }
+                    .fixedSize()
+                    .help(L("mon.details.account.help"))
+                }
             }
             .controlSize(.large)
             .padding(.top, 10)
             .disabled(model.monitorBusy)
-            // Plusieurs comptes : les chiffres d'ici valent pour tout le Mac ; le détail par compte est dans la page.
-            if model.viaService, model.macAccounts.count > 1 {
-                Text(L("mon.details.accounts")).font(.caption2).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .center).multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
-            }
         }
         .padding(16)
         .frame(width: 340)

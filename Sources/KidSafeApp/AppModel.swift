@@ -91,6 +91,8 @@ final class AppModel: ObservableObject {
     /// Fenêtre « Protéger tous les comptes » : étape en cours (nil : pas commencé), erreur, comptes du Mac.
     @Published var setupStep: SetupStep?
     @Published var setupError: String?
+    /// Compte choisi par « Par compte » à l'ouverture de la page détaillée du moniteur.
+    var dashboardAccount: String?
     /// Comptes décochés dans la fenêtre d'installation, avant que le service existe (noms courts).
     @Published var setupUnfiltered: Set<String> = []
     @Published var macAccounts: [MacAccount] = []

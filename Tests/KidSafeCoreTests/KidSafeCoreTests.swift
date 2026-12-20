@@ -3055,6 +3055,30 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
     }
 }
 
+/// 0.11 : la page détaillée peut s'ouvrir sur les blocages d'un compte (« Par compte » du moniteur).
+@Suite struct DashboardAccountChoiceTests {
+    private func page(selected: Int, accounts: Int) -> String {
+        let empty = Monitor.summary(from: Monitor.activity([]), index: nil)
+        var input = Dashboard.Input(counters: nil, domainsOnLists: 0, summary: empty, logEnabled: true, version: "0.11.0",
+                                    accounts: (0..<accounts).map { ("Compte \($0)", empty) })
+        input.selected = selected
+        return Dashboard.html(input)
+    }
+
+    @Test func opensOnTheChosenAccount() {
+        #expect(page(selected: 2, accounts: 2).contains("else if(2>0)show(2);"))
+        // Tous les comptes, ou un rang hors limites : la première vue, sans rien forcer.
+        #expect(page(selected: 0, accounts: 2).contains("else if(0>0)show(0);"))
+        #expect(page(selected: 9, accounts: 2).contains("else if(2>0)show(2);"))
+        #expect(page(selected: -1, accounts: 2).contains("else if(0>0)show(0);"))
+    }
+
+    @Test func aMacWithOneAccountHasNoChoice() {
+        #expect(!page(selected: 1, accounts: 0).contains("class=\"scopes\""))
+        #expect(page(selected: 1, accounts: 2).contains("class=\"scopes\""))
+    }
+}
+
 /// 0.11 : « Ce Mac » tient lieu de réglages du parent ; seuls les comptes d'enfants ont un onglet.
 @Suite struct AccountTabsTests {
     @Test func onlyStandardAccountsGetATab() {

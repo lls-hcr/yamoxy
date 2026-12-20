@@ -52,9 +52,10 @@ struct AccountsList: View {
                 HStack(spacing: 8) {
                     Image(systemName: account.isAdmin ? "person.badge.key" : "person").frame(width: 18)
                     Text(account.isCurrent ? L("setup.account.me", account.fullName) : account.fullName)
-                        .lineLimit(1).layoutPriority(1)
+                        .lineLimit(1).truncationMode(.middle)
                     Spacer()
                     Text(L(account.isAdmin ? "setup.account.admin" : "setup.account.standard")).foregroundStyle(.secondary)
+                        .lineLimit(1).fixedSize().layoutPriority(1)
                     if choosing {
                         Toggle(L("setup.account.filtered"),
                                isOn: Binding(get: { !model.setupUnfiltered.contains(account.name) },
@@ -126,7 +127,7 @@ struct ServiceSetupView: View {
             }
         }
         .padding(20)
-        .frame(width: 440)
+        .frame(width: 480)
     }
 
     /// Une seule ligne d'état : la note avant d'installer, l'étape en cours, l'erreur ou la réussite.
