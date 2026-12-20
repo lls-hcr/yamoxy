@@ -42,6 +42,8 @@ struct AccountsList: View {
     @EnvironmentObject var model: AppModel
     /// Dans les Réglages, avec le service : une case « Filtré » par compte.
     var editable = false
+    /// Dans la fenêtre d'installation, avant que le service existe : le choix est gardé par l'app.
+    var choosing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -53,7 +55,12 @@ struct AccountsList: View {
                         .lineLimit(1).layoutPriority(1)
                     Spacer()
                     Text(L(account.isAdmin ? "setup.account.admin" : "setup.account.standard")).foregroundStyle(.secondary)
-                    if editable {
+                    if choosing {
+                        Toggle(L("setup.account.filtered"),
+                               isOn: Binding(get: { !model.setupUnfiltered.contains(account.name) },
+                                             set: { model.setSetupFiltered(account.name, $0) }))
+                            .toggleStyle(.checkbox)
+                    } else if editable {
                         Toggle(L("setup.account.filtered"),
                                isOn: Binding(get: { !model.unfilteredAccounts.contains(account.name) },
                                              set: { model.setAccountFiltered(account.name, $0) }))
@@ -85,7 +92,11 @@ struct ServiceSetupView: View {
                 }
             }
             GroupBox(L(model.singleAccount ? "setup.accounts.single" : "setup.accounts")) {
-                AccountsList().frame(maxWidth: .infinity, alignment: .leading).padding(4)
+                // Plusieurs comptes : le parent choisit lesquels filtrer, avant l'installation comme après.
+                AccountsList(editable: model.setupStep == .done && !model.singleAccount,
+                             choosing: model.setupStep != .done && !model.singleAccount)
+                    .disabled(model.setupStep != nil && model.setupStep != .done)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(4)
             }
             status
             HStack {
@@ -99,6 +110,9 @@ struct ServiceSetupView: View {
                     Button(L("service.offer.install")) { model.startServiceInstall() }
                         .keyboardShortcut(.defaultAction).disabled(!model.canOfferService)
                 case .done?:
+                    if !model.singleAccount {
+                        Button(L("setup.accounts.settings")) { close(); model.openAccountSettings() }
+                    }
                     Button(L("setup.close")) { close() }.keyboardShortcut(.defaultAction)
                 default:
                     if model.setupError != nil {
@@ -118,9 +132,20 @@ struct ServiceSetupView: View {
         } else {
             switch model.setupStep {
             case nil:
-                Text(L("setup.note")).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    if !model.singleAccount {
+                        Text(L("setup.choose.help")).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text(L("setup.note")).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
             case .done?:
-                Label(L(model.singleAccount ? "setup.step.done.single" : "setup.step.done"), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(L(model.singleAccount ? "setup.step.done.single" : model.unfilteredAccounts.isEmpty ? "setup.step.done" : "setup.step.done.some"),
+                          systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    if !model.singleAccount {
+                        Text(L("setup.done.next")).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             case let step?:
                 VStack(alignment: .leading, spacing: 4) {
                     ProgressView(value: Double(step.rawValue) + 0.5, total: Double(total))

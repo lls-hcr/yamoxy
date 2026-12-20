@@ -3055,6 +3055,48 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
     }
 }
 
+/// 0.11 : dans la vue d'un compte, seule une règle modifiée lui donne ses propres réglages.
+@Suite struct AccountRulesChangeTests {
+    @Test func onlyRuleChangesCountAsTheAccountsOwn() {
+        let mac = Catalog.default
+        #expect(mac.hasSameRules(as: mac))
+        // Ce qui vaut pour tout le Mac ne donne pas de réglages propres à un compte.
+        var c = mac; c.refreshHours = 168
+        #expect(mac.hasSameRules(as: c))
+        c = mac; c.filteringEnabled.toggle()
+        #expect(mac.hasSameRules(as: c))
+        if let i = mac.categories.firstIndex(where: { Catalog.hasLevels($0.id) }) {
+            c = mac; c.categories[i].level = .strong
+            #expect(mac.hasSameRules(as: c))
+        }
+        // Une liste cochée, un domaine, le mode strict : des règles.
+        c = mac; c.categories[0].enabled.toggle()
+        #expect(!mac.hasSameRules(as: c))
+        c = mac; c.blockedDomains.append("jeu.test")
+        #expect(!mac.hasSameRules(as: c))
+        c = mac; c.allowlist.append("ecole.test")
+        #expect(!mac.hasSameRules(as: c))
+        c = mac; c.strictMode.toggle()
+        #expect(!mac.hasSameRules(as: c))
+    }
+
+    @Test func theFirstChangeInAnAccountsViewCreatesItsOwnSettings() {
+        var l = ServiceLogic(store: .fresh(catalog: .default, name: "Ce Mac"))
+        let parent = ServiceClientInfo(uid: 501, isAdmin: true, account: "camille")
+        var s = ServiceSession()
+        #expect(!l.store.hasOwnRules(account: "lou"))
+        // L'app envoie le catalogue affiché (celui du Mac) avec un domaine de plus, pour ce compte.
+        var changed = l.store.catalog(forAccount: "lou")
+        changed.blockedDomains.append("jeu.test")
+        let r = l.handle(.setAccountCatalog(account: "lou", catalog: changed), client: parent, session: &s, at: Date())
+        #expect(r.reply.error == nil && r.effects == [.save, .reapply])
+        #expect(l.store.hasOwnRules(account: "lou"))
+        #expect(l.store.catalog(forAccount: "lou").blockedDomains == ["jeu.test"])
+        // Le Mac et les autres comptes ne changent pas.
+        #expect(l.store.macCatalog.blockedDomains.isEmpty && l.store.catalog(forAccount: "sacha").blockedDomains.isEmpty)
+    }
+}
+
 /// 0.11 : blocages rattachés au compte qui était à l'écran, pour la page du moniteur.
 @Suite struct AccountActivityTests {
     private let t0 = Date(timeIntervalSince1970: 1_800_000_000)

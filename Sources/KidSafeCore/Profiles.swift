@@ -207,6 +207,10 @@ public struct ProfileStore: Codable, Sendable, Equatable {
 }
 
 extension Catalog {
+    /// Mêmes règles propres à un compte (listes cochées, mode strict, domaines, réseaux sociaux) ? Le reste
+    /// (pause, niveaux des listes, listes ajoutées, Général, Avancé) n'entre pas en compte : il vaut pour le Mac.
+    public func hasSameRules(as other: Catalog) -> Bool { withRules(of: other) == self }
+
     /// Ces réglages, avec les règles d'un autre catalogue : listes cochées, mode strict, domaines autorisés et
     /// bloqués, réseaux sociaux. Le reste (pause, options de Privoxy, journal, mise à jour, définition des
     /// listes) ne change pas : il vaut pour tout le Mac. Une liste que l'autre catalogue ne connaît pas garde

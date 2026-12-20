@@ -109,8 +109,6 @@ extension AppModel {
     /// Le compte affiché dans les Réglages, s'il a ses propres réglages.
     var editingOwnRules: String? { editingAccount.flatMap { ownRulesAccounts.contains($0) ? $0 : nil } }
 
-    /// Le compte affiché dans les Réglages suit encore les réglages du Mac : rien à modifier pour lui.
-    var editingFollowsMac: Bool { editingAccount != nil && editingOwnRules == nil }
 
     /// Les Réglages peuvent-ils montrer le choix du compte ? Avec le service, et plusieurs comptes.
     var canScopeSettings: Bool { viaService && macAccounts.count > 1 }
@@ -123,14 +121,6 @@ extension AppModel {
         editingAccount = name
         lastError = nil
         absorbService()
-    }
-
-    /// Donne à un compte ses propres réglages : une copie de ceux du Mac, à modifier ensuite.
-    func giveOwnRules(_ name: String) {
-        guard viaService, !ownRulesAccounts.contains(name), let mac = child.reply?.catalog else { return }
-        guard requireUnlock() else { return }
-        guard servicePush(.setAccountCatalog(account: name, catalog: mac)) else { return }
-        child.burst()
     }
 
     /// Le compte reprend les réglages du Mac ; les siens sont effacés.
@@ -203,8 +193,15 @@ extension AppModel {
             return false
         }
         guard copy != catalog else { return true }
-        // Un compte qui a ses propres réglages est affiché : la modification est pour lui.
-        let request: ServiceRequest = editingOwnRules.map { .setAccountCatalog(account: $0, catalog: copy) } ?? .setCatalog(copy)
+        // Vue d'un compte : une règle modifiée (liste, horaire, domaine, mode strict) est pour lui, et lui donne
+        // ses propres réglages s'il suivait encore ceux du Mac. Le reste vaut pour le Mac.
+        let rulesChanged = !catalog.hasSameRules(as: copy)
+        let request: ServiceRequest
+        if let account = editingAccount, editingOwnRules != nil || rulesChanged {
+            request = .setAccountCatalog(account: account, catalog: copy)
+        } else {
+            request = .setCatalog(copy)
+        }
         guard servicePush(request) else { return false }
         if copy.filteringEnabled { child.burst() }   // le service télécharge et réapplique les listes
         return true
@@ -343,6 +340,7 @@ extension AppModel {
         guard !s.takesOverSystemProxy else { finishServiceSetup(); return }
         // Un mot de passe existe déjà dans le service : rien n'est repris sans lui (bouton « Configurer »).
         guard r.canModify else { setupError = L("service.refused"); return }
+        applySetupChoice()
         let legacy = legacyCatalog
         if !Self.prefs.bool(forKey: "serviceAdopted"), let legacy {
             guard child.call(.importLegacy(legacy))?.error == nil else { setupError = L("service.refused"); return }
@@ -394,6 +392,31 @@ extension AppModel {
                 if ok { self.finishServiceSetup() } else { self.setupError = L("setup.error.proxy") }
             }
         }
+    }
+
+    /// Comptes décochés dans la fenêtre « Protéger tous les comptes », gardés jusqu'à ce que le service réponde
+    /// (l'app peut être relancée entre-temps).
+    static let setupUnfilteredKey = "setupUnfilteredAccounts"
+
+    func setSetupFiltered(_ name: String, _ filtered: Bool) {
+        if filtered { setupUnfiltered.remove(name) } else { setupUnfiltered.insert(name) }
+    }
+
+    /// Transmet au service les comptes à ne pas filtrer, choisis avant l'installation. Une seule fois.
+    private func applySetupChoice() {
+        let names = Set(Self.prefs.stringArray(forKey: Self.setupUnfilteredKey) ?? []).union(setupUnfiltered)
+        for name in names.sorted() where macAccounts.isEmpty || macAccounts.contains(where: { $0.name == name }) {
+            _ = child.call(.setAccountFiltered(account: name, filtered: false))
+        }
+        setupUnfiltered = []
+        Self.prefs.removeObject(forKey: Self.setupUnfilteredKey)
+    }
+
+    /// Bouton « Régler les comptes… » en fin d'installation : les Réglages, sur le premier compte d'enfant.
+    func openAccountSettings() {
+        let first = macAccounts.first { !$0.isAdmin && !$0.isCurrent } ?? macAccounts.first { !$0.isCurrent }
+        selectEditingAccount(first?.name)
+        openSettings()
     }
 
     private func finishServiceSetup() {
@@ -457,6 +480,8 @@ extension AppModel {
     func startServiceInstall() {
         guard canOfferService, !serviceInstallBusy, requireUnlock() else { return }
         setupError = nil
+        if setupUnfiltered.isEmpty { Self.prefs.removeObject(forKey: Self.setupUnfilteredKey) }
+        else { Self.prefs.set(setupUnfiltered.sorted(), forKey: Self.setupUnfilteredKey) }
         let daemon = ServiceControl.daemon
         do { try daemon.register() } catch {
             // « Operation not permitted » : l'approbation manque encore, c'est le cas normal.

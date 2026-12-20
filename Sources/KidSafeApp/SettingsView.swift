@@ -13,73 +13,62 @@ struct SettingsView: View {
             if model.isLocked { LockBanner() }
             if model.canScopeSettings { ScopeBar() }
             TabView(selection: $selection.tab) {
-                ScopedTab { ListsTab() }.tabItem { Label(L("app.tab.lists"), systemImage: "list.bullet.rectangle") }.tag(0)
-                ScopedTab { SocialTab() }.tabItem { Label(L("app.tab.social"), systemImage: "person.2") }.tag(1)
-                ScopedTab { DomainsTab() }.tabItem { Label(L("app.tab.domains"), systemImage: "globe") }.tag(2)
-                GeneralTab(scrollTarget: generalScrollTarget).tabItem { Label(L("app.tab.general"), systemImage: "gearshape") }.tag(3)
-                AdvancedTab().tabItem { Label(L("adv.tab"), systemImage: "wrench.and.screwdriver") }.tag(4)
+                ListsTab().tabItem { Label(L("app.tab.lists"), systemImage: "list.bullet.rectangle") }.tag(0)
+                SocialTab().tabItem { Label(L("app.tab.social"), systemImage: "person.2") }.tag(1)
+                DomainsTab().tabItem { Label(L("app.tab.domains"), systemImage: "globe") }.tag(2)
+                // Général et Avancé valent pour tout le Mac : ils n'apparaissent pas dans la vue d'un compte.
+                if model.editingAccount == nil {
+                    GeneralTab(scrollTarget: generalScrollTarget).tabItem { Label(L("app.tab.general"), systemImage: "gearshape") }.tag(3)
+                    AdvancedTab().tabItem { Label(L("adv.tab"), systemImage: "wrench.and.screwdriver") }.tag(4)
+                }
             }
             .padding()
             MenuBarHint()
         }
         .frame(width: 640, height: 590)
         .navigationTitle(L("app.settings"))
+        .onChange(of: model.editingAccount) { _, account in
+            if account != nil, selection.tab > 2 { selection.tab = 0 }
+        }
     }
 }
 
-/// Choix des réglages affichés : ceux du Mac, ou ceux d'un compte. Listes, réseaux sociaux et domaines peuvent
-/// être propres à un compte ; Général et Avancé valent toujours pour tout le Mac.
+/// Choix des réglages affichés, toujours visible en haut de la fenêtre : ceux du Mac, ou ceux d'un compte.
+/// Un compte suit les réglages du Mac jusqu'à ce qu'on en modifie un dans sa vue : ils deviennent alors les siens.
 struct ScopeBar: View {
     @EnvironmentObject var model: AppModel
 
+    private var choice: Binding<String> {
+        Binding(get: { model.editingAccount ?? "" }, set: { model.selectEditingAccount($0.isEmpty ? nil : $0) })
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Picker(L("scope.label"), selection: Binding(get: { model.editingAccount ?? "" },
-                                                            set: { model.selectEditingAccount($0.isEmpty ? nil : $0) })) {
-                    Text(L("scope.mac")).tag("")
-                    Divider()
-                    ForEach(model.macAccounts) { account in
-                        Text(model.ownRulesAccounts.contains(account.name) ? L("scope.account.own", account.fullName) : account.fullName)
-                            .tag(account.name)
-                    }
-                }
-                .fixedSize()
+        VStack(alignment: .leading, spacing: 6) {
+            // Quelques comptes : des onglets, tous visibles. Davantage : un menu.
+            if model.macAccounts.count <= 4 {
+                Picker("", selection: choice) { entries }.pickerStyle(.segmented).labelsHidden()
+            } else {
+                Picker(L("scope.label"), selection: choice) { entries }.fixedSize()
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 if let name = model.editingOwnRules {
                     Button(L("scope.remove")) { model.removeOwnRules(name) }.controlSize(.small)
                 }
             }
-            if model.editingAccount != nil {
-                Text(L("scope.note")).font(.caption).foregroundStyle(.secondary)
-            }
         }
         .padding(.horizontal, 20).padding(.top, 10)
     }
-}
 
-/// Onglet dont le contenu peut être propre à un compte : si le compte choisi suit encore les réglages du Mac,
-/// l'onglet propose de lui donner les siens.
-struct ScopedTab<Content: View>: View {
-    @EnvironmentObject var model: AppModel
-    @ViewBuilder var content: () -> Content
+    private var note: String {
+        guard let name = model.editingAccount else { return L("scope.mac.note") }
+        return L(model.editingOwnRules == nil ? "scope.follows" : "scope.own", model.fullName(ofAccount: name))
+    }
 
-    var body: some View {
-        if model.editingFollowsMac, let name = model.editingAccount {
-            let who = model.fullName(ofAccount: name)
-            VStack(spacing: 12) {
-                Spacer()
-                Image(systemName: "person.crop.circle.badge.checkmark").font(.system(size: 40)).foregroundStyle(.secondary)
-                Text(L("scope.follows", who)).font(.headline)
-                Text(L("scope.follows.help")).font(.callout).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 420)
-                Button(L("scope.give", who)) { model.giveOwnRules(name) }
-                Spacer()
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            content()
-        }
+    @ViewBuilder private var entries: some View {
+        Text(L("scope.mac")).tag("")
+        ForEach(model.macAccounts) { Text($0.fullName).tag($0.name) }
     }
 }
 
@@ -148,6 +137,8 @@ struct ListsTab: View {
                 }
             }
             .disabled(model.catalog.strictMode)
+            // « Ajouter une liste » et la mise à jour valent pour tout le Mac : pas dans la vue d'un compte.
+            if model.editingAccount == nil {
             HStack {
                 AddListMenu()
                 Spacer()
@@ -160,6 +151,7 @@ struct ListsTab: View {
                 }
                 Button(L("app.updateNow")) { model.refreshListsManually() }
                     .disabled(model.isApplying || !model.engineReady || !model.catalog.filteringEnabled)
+            }
             }
             TabFooter(scope: .lists)
         }
@@ -187,9 +179,11 @@ struct ResetDefaultsButton: View {
 
 /// Bas d'onglet, toujours visible (sans défilement) : message d'erreur à gauche, « Réglages par défaut… » à droite.
 struct TabFooter: View {
+    @EnvironmentObject var model: AppModel
     var scope: AppModel.DefaultsScope
     var body: some View {
-        HStack { ErrorLine(); Spacer(); ResetDefaultsButton(scope: scope) }
+        // Dans la vue d'un compte, « Reprendre les réglages du Mac » (en haut) tient lieu de retour en arrière.
+        HStack { ErrorLine(); Spacer(); if model.editingAccount == nil { ResetDefaultsButton(scope: scope) } }
     }
 }
 
@@ -336,6 +330,12 @@ struct DomainsTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            // Vue d'un compte : son mode strict se règle ici (pour le Mac, il est dans Général).
+            if model.editingAccount != nil {
+                Toggle(L("app.general.strict"), isOn: Binding(get: { model.catalog.strictMode }, set: { model.setStrictMode($0) }))
+                Text(L("app.general.strictHelp")).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(alignment: .top, spacing: 16) {
                 DomainColumn(title: L("app.domains.blocked"), help: L("app.domains.blockedHelp"), symbol: "hand.raised.fill",
                              tint: .red, entry: blockEntry, domains: model.catalog.blockedDomains,

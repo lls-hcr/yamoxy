@@ -49,12 +49,12 @@
 <h3>Turn the protection on</h3>
 <ol class="steps">
 <li>Open Yamoxy in an <strong>administrator account</strong>. The <span class="ui">Protect every account on this Mac</span> window opens by itself the first time Yamoxy starts. After that, it stays at the top of the gecko menu: <span class="ui">Protect All Accounts…</span></li>
-<li>The window lists the accounts of the Mac and what each one will see. Click <span class="ui">Install</span>.</li>
+<li>The window lists the accounts of the Mac, all ticked <span class="ui">Filtered</span>. Untick an account to leave it unfiltered, another adult's for example, then click <span class="ui">Install</span>.</li>
 <li>macOS asks for your approval, once: in System Settings → <span class="ui">General</span> → <span class="ui">Login Items &amp; Extensions</span>, turn on <strong>Yamoxy</strong>.</li>
-<li>Let it work: Yamoxy takes over your settings and puts the filter in place. Allow a minute, with no interruption of the internet connection. The window shows <span class="ui">Every account is protected</span>.</li>
+<li>Let it work: Yamoxy takes over your settings and puts the filter in place. Allow a minute, with no interruption of the internet connection. The window shows <span class="ui">Every account is protected</span>. <span class="ui">Set Up Accounts…</span> opens the settings on a child's account (section 3).</li>
 </ol>
 <div class="pair">
-<figure class="shot small">{{shot:setup}}<figcaption>Before: the accounts of the Mac, and what each one will see</figcaption></figure>
+<figure class="shot small">{{shot:setup}}<figcaption>Before: choose the accounts to filter</figcaption></figure>
 <figure class="shot small">{{shot:setup-done}}<figcaption>After: every account is protected</figcaption></figure>
 </div>
 <div class="box tip"><b class="tag">Only one account on the Mac?</b>The menu offers <span class="ui">Protect this Mac at all times…</span>. The idea is the same: the filter no longer depends on Yamoxy being open.</div>
@@ -105,18 +105,17 @@
 <h3>Different settings for one account</h3>
 <p>An account follows this Mac's settings until you create its own.</p>
 <ol class="steps">
-<li>At the top of the settings window, open the <span class="ui">Settings for</span> menu and choose the account.</li>
-<li>Click <span class="ui">Create settings for…</span>. They start as a copy of this Mac's.</li>
-<li>Set its <span class="ui">Lists</span>, <span class="ui">Social networks</span> and <span class="ui">Domains</span> tabs. The menu then shows <em>(own settings)</em> next to its name.</li>
+<li>Open <span class="ui">Settings</span>. At the top of the window, click the account's tab, next to <span class="ui">This Mac</span>.</li>
+<li>Its <span class="ui">Lists</span>, <span class="ui">Social networks</span> and <span class="ui">Domains</span> tabs show the settings it follows. Change what you want: from the first change, these settings become the account's own.</li>
 <li>To go back: <span class="ui">Go back to this Mac's settings</span>. Its own settings are erased.</li>
 </ol>
 <div class="pair">
-<figure class="shot small">{{shot:account-follows}}<figcaption>An account that follows this Mac's settings</figcaption></figure>
+<figure class="shot small">{{shot:account-follows}}<figcaption>An account that still follows this Mac's settings</figcaption></figure>
 <figure class="shot small">{{shot:account-rules}}<figcaption>An account with its own lists</figcaption></figure>
 </div>
 <dl class="kv">
-<dt>Own to the account</dt><dd>The ticked lists, social networks and their schedules, blocked and allowed sites, strict mode.</dd>
-<dt>Shared by the whole Mac</dt><dd>The pause, the parent password, list updates, a list's level, added lists, and the rest of the General and Advanced tabs.</dd>
+<dt>Own to the account</dt><dd>The ticked lists, social networks and their schedules, blocked and allowed sites, and strict mode (in its Domains tab).</dd>
+<dt>Shared by the whole Mac</dt><dd>The pause, the parent password, list updates, a list's level, added lists, and the General and Advanced tabs. They are set in <span class="ui">This Mac</span>.</dd>
 <dt>When they apply</dt><dd>As soon as the account comes on screen, with no download and no internet cut. At the login window, this Mac's settings apply.</dd>
 <dt>Parent Mode</dt><dd>In the account of a child who has their own settings, <span class="ui">Allow a Site…</span> applies to that account only. The pause applies to the whole Mac.</dd>
 </dl>

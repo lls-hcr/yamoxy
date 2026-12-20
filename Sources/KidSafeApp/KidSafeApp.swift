@@ -547,9 +547,10 @@ struct CategoryToggle: View {
                     }
                     .labelsHidden().pickerStyle(.menu).fixedSize().controlSize(.small)
                     .help(L("level.help"))
+                    .disabled(model.editingAccount != nil)
                 }
                 ListInfoButton(category: category)
-                if category.custom == true {
+                if category.custom == true, model.editingAccount == nil {
                     Button(role: .destructive) { model.remove(category.id) } label: { Image(systemName: "trash") }
                         .buttonStyle(.borderless).help(L("app.lists.remove"))
                 }
