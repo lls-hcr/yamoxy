@@ -630,6 +630,7 @@ Language: the system's, or KIDSAFE_LANG=fr|en.";
 "service.tooSoon" = "The lists were just updated. Try again in %d seconds.";
 "service.reset.message" = "Administrator verified: the parent password was removed. Choose a new one, or leave Yamoxy without a password.";
 "service.reset.none" = "No Password";
+"service.connecting" = "Connecting to this Mac's filter…";
 "service.adopting" = "Switching to the service: your settings are being carried over. Filtering continues meanwhile.";
 "service.problem.down" = "The Yamoxy service is turned off or stopped: this Mac is not filtered.";
 "service.updating" = "The filter is updating: protection stays on. Settings will be back in a moment.";

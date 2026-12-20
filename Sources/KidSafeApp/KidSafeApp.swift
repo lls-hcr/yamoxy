@@ -441,6 +441,11 @@ struct StatusHeader: View {
                 // Choix du parent : ce compte n'est pas filtré quand il est à l'écran.
                 Label(L("account.unfiltered.detail"), systemImage: "eye.slash")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if model.viaService, model.child.reachable, model.child.reply?.status == nil {
+                // Pas encore de réponse du service (app tout juste lancée, ou lecture en retard) : pas de verdict,
+                // et surtout pas les messages de la 0.9 avec un bouton « Configurer » qui n'y changerait rien.
+                Label(L("service.connecting"), systemImage: "arrow.triangle.2.circlepath")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else if model.viaService, !model.child.reachable {
                 // Service désactivé dans Réglages Système, ou arrêté : ce Mac n'est pas filtré.
                 HStack {

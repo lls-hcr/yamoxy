@@ -37,6 +37,24 @@ public struct AppVersionWatch: Sendable, Equatable {
 
     public static func identity(version: String, build: String?) -> String { "\(version)|\(build ?? "")" }
 
+    /// Comme `diskVersion`, plus le numéro de fichier de l'Info.plist : il change dès que l'app est remplacée,
+    /// même par une copie de la même version (réinstallation). Sans lui, le service resterait sur l'ancienne
+    /// copie en mémoire, à laquelle macOS ne laisse plus parler la nouvelle app.
+    public static func diskIdentity(of app: URL) -> String? {
+        guard let version = diskVersion(of: app) else { return nil }
+        return "\(version)|\(fileNumber(of: app))"
+    }
+
+    /// Identité de l'app en mémoire, à relever au lancement : sa version, et l'Info.plist tel qu'il est alors sur le disque.
+    public static func launchIdentity(of app: URL, version: String, build: String?) -> String {
+        "\(identity(version: version, build: build))|\(fileNumber(of: app))"
+    }
+
+    private static func fileNumber(of app: URL) -> UInt64 {
+        let plist = app.appendingPathComponent("Contents/Info.plist").path
+        return ((try? FileManager.default.attributesOfItem(atPath: plist))?[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+    }
+
     /// L'app sur le disque est-elle complète et signée par la même équipe que celle qui tournait au lancement ?
     /// `expectedTeam` nil (version de développement non signée) : seule la présence de l'exécutable compte.
     public static func isLaunchable(_ app: URL, expectedTeam: String?) -> Bool {

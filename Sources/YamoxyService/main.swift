@@ -87,8 +87,8 @@ final class Service: @unchecked Sendable {
     /// Apps d'autres sessions déjà relancées après une mise à jour (une tentative par processus).
     var relaunched: Set<Int32> = []
     /// Version du service sur le disque, pour se relancer après une mise à jour de l'app.
-    var versionWatch = AppVersionWatch(running: AppVersionWatch.identity(
-        version: Ctx.version, build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String))
+    var versionWatch = AppVersionWatch(running: AppVersionWatch.launchIdentity(
+        of: Bundle.main.bundleURL, version: Ctx.version, build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String))
     /// Comptes vus sans Yamoxy dans leur session au relevé précédent (voir `SessionCleanup.plan`).
     var sessionsWithoutApp: Set<UInt32> = []
     /// Un second relevé de la version sur le disque est déjà programmé.
@@ -656,10 +656,11 @@ final class Service: @unchecked Sendable {
         }
     }
 
-    /// L'app a été mise à jour : le service s'arrête, launchd le relance sur la nouvelle version. Seulement
-    /// si la nouvelle app est complète et signée par la même équipe (sinon le Mac resterait sans filtre).
+    /// L'app a été mise à jour, ou remplacée par une copie de la même version : le service s'arrête, launchd le
+    /// relance sur la copie du disque. Seulement si elle est complète et signée par la même équipe (sinon le
+    /// Mac resterait sans filtre).
     func restartIfReplaced() {
-        guard versionWatch.observe(disk: AppVersionWatch.diskVersion(of: Bundle.main.bundleURL)) else {
+        guard versionWatch.observe(disk: AppVersionWatch.diskIdentity(of: Bundle.main.bundleURL)) else {
             // Nouvelle version vue une première fois : second relevé dans 3 s, sans attendre le prochain tic.
             if versionWatch.pending, !recheckPending {
                 recheckPending = true
@@ -673,7 +674,7 @@ final class Service: @unchecked Sendable {
         // App incomplète (copie en cours) ou signée par une autre équipe : nouvel essai au prochain tic.
         guard AppVersionWatch.isLaunchable(Bundle.main.bundleURL, expectedTeam: YamoxyService.teamID) else { return }
         // Privoxy reste en marche : la nouvelle version du service le reprend, internet n'est pas coupé.
-        log("Nouvelle version sur le disque : le service se relance, Privoxy reste en marche")
+        log("App remplacée sur le disque (\(AppVersionWatch.diskVersion(of: Bundle.main.bundleURL) ?? "?")) : le service se relance, Privoxy reste en marche")
         exit(0)
     }
 

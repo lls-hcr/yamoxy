@@ -2752,10 +2752,10 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(p.isProtected)
     }
 
-    @Test func sameVersionOrStaleFileStaysAnAlarm() {
+    @Test func onlyAStaleOrMissingFileIsAnAlarm() {
         let now = Date()
-        // Même version que l'app : le service devrait répondre, c'est une vraie panne.
-        #expect(ServiceProtection.evaluate(nil, reachable: false, disk: status(version: "0.10.3", now: now), appVersion: "0.10.3", at: now) == .problem(.unreachable))
+        // Même version que l'app, service en marche : l'app a été réinstallée, il filtre toujours et va se relancer.
+        #expect(ServiceProtection.evaluate(nil, reachable: false, disk: status(version: "0.10.3", now: now), appVersion: "0.10.3", at: now) == .updating)
         // Fichier ancien : le service est arrêté, le fichier ne prouve plus rien.
         #expect(ServiceProtection.evaluate(nil, reachable: false, disk: status(age: 120, now: now), appVersion: "0.10.3", at: now) == .problem(.unreachable))
         #expect(ServiceProtection.evaluate(nil, reachable: false, disk: nil, appVersion: "0.10.3", at: now) == .problem(.unreachable))
@@ -2769,6 +2769,34 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(ServiceProtection.evaluate(nil, reachable: false, disk: noProxy, appVersion: "0.10.3", at: now) == .problem(.proxyNotSet))
         var off = status(now: now); off.filteringEnabled = false
         #expect(ServiceProtection.evaluate(nil, reachable: false, disk: off, appVersion: "0.10.3", at: now) == .off)
+    }
+
+    /// Réinstaller la même version remplace l'app sans changer son numéro : le service doit quand même se relancer.
+    @Test func aSameVersionCopyIsSeenAsAReplacement() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("yamoxy-same-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func install() throws -> URL {
+            let app = dir.appendingPathComponent("Yamoxy.app")
+            try? FileManager.default.removeItem(at: app)
+            try FileManager.default.createDirectory(at: app.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+            try PropertyListSerialization.data(fromPropertyList: ["CFBundleShortVersionString": "0.11.0", "CFBundleVersion": "0.11.0"],
+                                               format: .xml, options: 0).write(to: app.appendingPathComponent("Contents/Info.plist"))
+            return app
+        }
+        let app = try install()
+        var w = AppVersionWatch(running: AppVersionWatch.launchIdentity(of: app, version: "0.11.0", build: "0.11.0"))
+        let untouched = w.observe(disk: AppVersionWatch.diskIdentity(of: app))
+        #expect(!untouched && !w.pending)
+        // Un autre fichier occupe la place pendant la copie, pour que le système ne réutilise pas le même numéro.
+        let keep = dir.appendingPathComponent("garde"); try Data("x".utf8).write(to: keep)
+        _ = try install()
+        #expect(AppVersionWatch.diskVersion(of: app) == "0.11.0|0.11.0")   // même version, même build
+        let first = w.observe(disk: AppVersionWatch.diskIdentity(of: app))
+        let second = w.observe(disk: AppVersionWatch.diskIdentity(of: app))
+        #expect(!first && second)
+        // App absente (copie en cours) : rien à faire.
+        try FileManager.default.removeItem(at: app)
+        #expect(AppVersionWatch.diskIdentity(of: app) == nil)
     }
 
     @Test func versionWatchSaysWhenASecondReadingIsNeeded() {

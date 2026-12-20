@@ -77,7 +77,8 @@ final class AppModel: ObservableObject {
     private var safetyNoticeShown = false
     private var uninstalling = false
     /// Surveille le remplacement de l'app sur le disque (mise à jour faite depuis un autre compte).
-    private var versionWatch = AppVersionWatch(running: AppVersionWatch.identity(
+    private var versionWatch = AppVersionWatch(running: AppVersionWatch.launchIdentity(
+        of: Bundle.main.bundleURL,
         version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
         build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String))
     /// Équipe qui a signé l'app au lancement : la nouvelle version doit venir de la même.
@@ -1123,7 +1124,7 @@ final class AppModel: ObservableObject {
     func relaunchIfReplaced() {
         guard !relaunching, !isInstallingUpdate, !uninstalling, NSApp.modalWindow == nil else { return }
         let app = Bundle.main.bundleURL
-        guard versionWatch.observe(disk: AppVersionWatch.diskVersion(of: app)) else { return }
+        guard versionWatch.observe(disk: AppVersionWatch.diskIdentity(of: app)) else { return }
         let team = launchTeamID
         relaunching = true
         Task.detached {

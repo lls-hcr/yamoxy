@@ -77,13 +77,14 @@ public enum ServiceProtection: Equatable, Sendable {
         return .protectedByAccount(name)
     }
 
-    /// `disk` : l'état que le service publie dans son fichier, relu quand il ne répond pas. S'il est d'une autre
-    /// version que l'app et vient d'être écrit, le service est en cours de remplacement : on croit ce fichier
-    /// (root seul peut l'écrire) plutôt que d'annoncer à tort un Mac sans filtre.
+    /// `disk` : l'état que le service publie dans son fichier, relu quand il ne répond pas. S'il vient d'être
+    /// écrit, le service tourne : c'est celui d'avant le remplacement de l'app (mise à jour, ou réinstallation
+    /// de la même version), auquel macOS ne laisse plus parler la nouvelle app jusqu'à sa relance. On croit ce
+    /// fichier (root seul peut l'écrire) plutôt que d'annoncer à tort un Mac sans filtre.
     public static func evaluate(_ reply: ServiceReply?, reachable: Bool, disk: YamoxyService.Status?, appVersion: String,
                                 legacy: ProxyOwner? = nil, at now: Date = Date()) -> ServiceProtection {
         let own = evaluate(reply, reachable: reachable, legacy: legacy, at: now)
-        guard own == .problem(.unreachable), let disk, disk.isBeingReplaced(by: appVersion, at: now) else { return own }
+        guard own == .problem(.unreachable), let disk, disk.isFresh(at: now) else { return own }
         let published = evaluate(status: disk, at: now)
         return published == .protected ? .updating : published
     }
@@ -110,10 +111,10 @@ public enum ServiceProtection: Equatable, Sendable {
 }
 
 extension YamoxyService.Status {
-    /// Le service qui a écrit cet état est-il d'une autre version que l'app, et encore en marche ? Il publie son
-    /// état toutes les 15 secondes : au-delà de `freshness`, il est arrêté et le fichier ne prouve plus rien.
-    public func isBeingReplaced(by appVersion: String, at now: Date = Date(), freshness: TimeInterval = 45) -> Bool {
-        version != appVersion && abs(now.timeIntervalSince(updatedAt)) <= freshness
+    /// Le service qui a écrit cet état est-il encore en marche ? Il publie son état toutes les 15 secondes :
+    /// au-delà de `freshness`, il est arrêté et le fichier ne prouve plus rien.
+    public func isFresh(at now: Date = Date(), freshness: TimeInterval = 45) -> Bool {
+        abs(now.timeIntervalSince(updatedAt)) <= freshness
     }
 }
 
