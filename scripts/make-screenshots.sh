@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 scripts/build-app.sh >/dev/null
 TMP="$(mktemp -d)"
 # nom dans le guide : rendu de l'app (KIDSAFE_SHOTS_ALERTS=1 ajoute ceux du service et du compte enfant)
-SHOTS="menu:service-menu setup:setup-offer child-menu:child-protected parent-mode:child-parent-mode
+SHOTS="menu:service-menu setup:setup-offer setup-done:setup-done child-menu:child-protected parent-mode:child-parent-mode
 lists:lists list-info:list-info splash:splash block-setting:block-setting social:social domains:domains
 general:service-general protection:service-protection monitor:monitor dashboard:dashboard advanced:service-advanced"
 for L in fr en; do

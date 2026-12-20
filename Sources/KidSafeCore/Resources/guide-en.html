@@ -12,6 +12,7 @@
 <section>
 <ol class="toc">
 <li><a href="#install">Install</a></li>
+<li><a href="#every-account">Protect every account on the Mac</a></li>
 <li><a href="#menu">The menu bar</a></li>
 <li><a href="#lists">Block categories</a></li>
 <li><a href="#blocked-site">When a site is blocked</a></li>
@@ -38,22 +39,53 @@
 <li>Done. A gecko appears at the top right of the screen.</li>
 </ol>
 <div class="box tip"><b class="tag">Good to know</b>By default, Yamoxy blocks adult content. Everything else is in <span class="ui">Settings…</span>.</div>
-<h3>Protect every account on the Mac</h3>
-<p>In an administrator account, the <span class="ui">Protect every account on this Mac</span> window opens by itself the first time Yamoxy starts. You can find it again at the top of the gecko menu. Click <span class="ui">Install</span>: macOS asks for your approval, once. Allow a minute, with no interruption of the internet connection.</p>
-<figure class="shot">{{shot:setup}}<figcaption>The window: the accounts of the Mac, and what each one will see</figcaption></figure>
+<div class="box ok"><b class="tag">Several accounts on the Mac</b>In an administrator account, the <span class="ui">Protect every account on this Mac</span> window opens the first time Yamoxy starts: one filter for the whole Mac, which a child cannot stop. See section 2.</div>
+</section>
+
+<section id="every-account">
+<div class="sec-head"><span class="num">2</span><h2>Protect every account on the Mac</h2></div>
+<p class="lead">Since version 0.10. One filter for the whole Mac: it starts with the Mac, applies to every account, and a child can no longer stop it.</p>
+<h3>Turn the protection on</h3>
+<ol class="steps">
+<li>Open Yamoxy in an <strong>administrator account</strong>. The <span class="ui">Protect every account on this Mac</span> window opens by itself the first time Yamoxy starts. After that, it stays at the top of the gecko menu: <span class="ui">Protect All Accounts…</span></li>
+<li>The window lists the accounts of the Mac and what each one will see. Click <span class="ui">Install</span>.</li>
+<li>macOS asks for your approval, once: in System Settings → <span class="ui">General</span> → <span class="ui">Login Items &amp; Extensions</span>, turn on <strong>Yamoxy</strong>.</li>
+<li>Let it work: Yamoxy takes over your settings and puts the filter in place. Allow a minute, with no interruption of the internet connection. The window shows <span class="ui">Every account is protected</span>.</li>
+</ol>
+<div class="pair">
+<figure class="shot small">{{shot:setup}}<figcaption>Before: the accounts of the Mac, and what each one will see</figcaption></figure>
+<figure class="shot small">{{shot:setup-done}}<figcaption>After: every account is protected</figcaption></figure>
+</div>
+<div class="box tip"><b class="tag">Only one account on the Mac?</b>The menu offers <span class="ui">Protect this Mac at all times…</span>. The idea is the same: the filter no longer depends on Yamoxy being open.</div>
+<h3>What changes</h3>
 <dl class="kv">
-<dt>What it changes</dt><dd>The filter starts with the Mac and applies to every account. It keeps running when Yamoxy is closed. A standard account cannot stop it, change the Mac's proxy or read the settings.</dd>
-<dt>Administrator account</dt><dd>All the settings, as before. They apply to the whole Mac.</dd>
-<dt>Standard account (child)</dt><dd>A simple menu: the protection status, and <span class="ui">Parent Mode…</span>, which asks for the parent password to pause the filter or allow a site. It locks by itself after 5 minutes.</dd>
+<dt>The filter</dt><dd>It starts with the Mac, before anyone logs in, and applies to every account. It keeps running when Yamoxy is closed or quit.</dd>
+<dt>Administrator account</dt><dd>All the settings, as before. They apply to the whole Mac: a pause or an allowed site applies to every account.</dd>
+<dt>Standard account (child)</dt><dd>A simple menu. No way to stop the filter, change the Mac's proxy or read the settings.</dd>
+<dt>Updates</dt><dd>The filter keeps running while Yamoxy updates. The open sessions of the other accounts move to the new version by themselves.</dd>
 </dl>
+<div class="box warn"><b class="tag">The child's account</b>Give your child a <strong>standard</strong> macOS account. An administrator account sees all the settings and can undo everything.</div>
+<h3>In your child's account</h3>
+<p>The gecko shows the protection status and the social networks blocked right now. When a site is blocked, Yamoxy's message also appears in this account (section 5).</p>
 <div class="pair">
 <figure class="shot small">{{shot:child-menu}}<figcaption>The menu in a child's account</figcaption></figure>
 <figure class="shot small">{{shot:parent-mode}}<figcaption>Parent Mode, with your password</figcaption></figure>
 </div>
+<h3>Parent Mode</h3>
+<p>To act from your child's session, without switching accounts.</p>
+<ol class="steps">
+<li>Gecko menu → <span class="ui">Parent Mode…</span></li>
+<li>Enter the <strong>parent password</strong>.</li>
+<li>Choose <span class="ui">Disable temporarily</span> (from 30 seconds to 1 hour) or <span class="ui">Allow a Site…</span>. Both apply to the whole Mac.</li>
+<li>Click <span class="ui">Lock now</span> when you are done. Otherwise, Parent Mode locks by itself after 5 minutes.</li>
+</ol>
+<div class="box warn"><b class="tag">Parent password</b>Without a parent password, Parent Mode is not available in the child's account. Set it from your own account: <span class="ui">Settings</span> → <span class="ui">General</span> → <span class="ui">Set a Password…</span> (section 8).</div>
+<h3>If you click "Later"</h3>
+<p>Yamoxy filters as before: only while it is open in a session. The offer stays at the top of the gecko menu. To remove everything, see Uninstall (section 14).</p>
 </section>
 
 <section id="menu">
-<div class="sec-head"><span class="num">2</span><h2>The menu bar</h2></div>
+<div class="sec-head"><span class="num">3</span><h2>The menu bar</h2></div>
 <p class="lead">Everything starts from the gecko, at the top right of the screen: bright when filtering is on, greyed out when it is off.</p>
 <div class="split narrow">
 <div>
@@ -79,7 +111,7 @@
 </section>
 
 <section id="lists">
-<div class="sec-head"><span class="num">3</span><h2>Block categories</h2></div>
+<div class="sec-head"><span class="num">4</span><h2>Block categories</h2></div>
 <p class="lead"><span class="ui">Lists</span> tab. Tick a box, it applies within seconds.</p>
 <div class="split">
 <div>
@@ -117,7 +149,7 @@
 </section>
 
 <section id="blocked-site">
-<div class="sec-head"><span class="num">4</span><h2>When a site is blocked</h2></div>
+<div class="sec-head"><span class="num">5</span><h2>When a site is blocked</h2></div>
 <p class="lead">What the child sees, and how Yamoxy explains it.</p>
 <p>Almost all sites are encrypted (<code>https://</code>). The browser then doesn't show Yamoxy's page, but its own error message. That's expected: the site is blocked.</p>
 <table>
@@ -146,7 +178,7 @@
 </section>
 
 <section id="social">
-<div class="sec-head"><span class="num">5</span><h2>Social networks and schedules</h2></div>
+<div class="sec-head"><span class="num">6</span><h2>Social networks and schedules</h2></div>
 <p class="lead"><span class="ui">Social networks</span> tab. One setting per network: TikTok, Instagram, YouTube, Snapchat…</p>
 <div class="split">
 <div>
@@ -164,7 +196,7 @@
 </section>
 
 <section id="domains">
-<div class="sec-head"><span class="num">6</span><h2>Block or allow a site</h2></div>
+<div class="sec-head"><span class="num">7</span><h2>Block or allow a site</h2></div>
 <p class="lead"><span class="ui">Domains</span> tab. Two columns.</p>
 <div class="split">
 <div>
@@ -179,7 +211,7 @@
 </section>
 
 <section id="general">
-<div class="sec-head"><span class="num">7</span><h2>General settings</h2></div>
+<div class="sec-head"><span class="num">8</span><h2>General settings</h2></div>
 <p class="lead"><span class="ui">General</span> tab.</p>
 <div class="split">
 <div>
@@ -205,13 +237,13 @@
 </dl>
 <figure class="shot">{{shot:protection}}<figcaption>Protection against workarounds</figcaption></figure>
 </div>
-<div class="box warn"><b class="tag">Several accounts</b>The proxy applies to the whole Mac. Use <span class="ui">Protect All Accounts…</span> (section 1): the filter then runs for every account, whether Yamoxy is open there or not, and <em>Cut internet</em> is no longer needed. Firefox is then locked without the administrator password.</div>
+<div class="box warn"><b class="tag">Several accounts</b>The proxy applies to the whole Mac. Use <span class="ui">Protect All Accounts…</span> (section 2): the filter then runs for every account, whether Yamoxy is open there or not, and <em>Cut internet</em> is no longer needed. Firefox is then locked without the administrator password.</div>
 <h3>Yamoxy updates</h3>
 <p>Yamoxy checks for new versions every week. It can install them by itself: download, check, relaunch. Your settings stay.</p>
 </section>
 
 <section id="monitor">
-<div class="sec-head"><span class="num">8</span><h2>The monitor</h2></div>
+<div class="sec-head"><span class="num">9</span><h2>The monitor</h2></div>
 <p class="lead">Menu → <span class="ui">Monitor</span>. A small window with key figures.</p>
 <div class="split narrow">
 <div>
@@ -234,7 +266,7 @@
 </section>
 
 <section id="advanced">
-<div class="sec-head"><span class="num">9</span><h2>Advanced settings</h2></div>
+<div class="sec-head"><span class="num">10</span><h2>Advanced settings</h2></div>
 <p class="lead"><span class="ui">Advanced</span> tab. For experienced users. Parent password required.</p>
 <div class="split">
 <dl class="kv">
@@ -251,29 +283,29 @@
 </section>
 
 <section id="tips">
-<div class="sec-head"><span class="num">10</span><h2>Tips</h2></div>
+<div class="sec-head"><span class="num">11</span><h2>Tips</h2></div>
 <p class="lead">For solid protection.</p>
 <ul class="check">
 <li>A <strong>standard macOS account</strong> for the child, not administrator.</li>
 <li>A <strong>parent password</strong>.</li>
 <li><strong>Open at startup</strong> turned on.</li>
 <li><strong>Bypass tools</strong> category ticked: it blocks VPNs and proxies.</li>
-<li><strong>Cut internet when Yamoxy is closed</strong> (section 7).</li>
-<li>Firefox: proxy <strong>locked</strong> (section 7).</li>
+<li><strong>Cut internet when Yamoxy is closed</strong> (section 8).</li>
+<li>Firefox: proxy <strong>locked</strong> (section 8).</li>
 <li>A look at the <strong>monitor</strong> now and then: it reports unexpected stops.</li>
 </ul>
-<div class="box tip"><b class="tag">Good to know</b>A blocked site shows a connection error, and Yamoxy shows a message (section 4). That's normal: Yamoxy filters by domain, without reading your pages.</div>
+<div class="box tip"><b class="tag">Good to know</b>A blocked site shows a connection error, and Yamoxy shows a message (section 5). That's normal: Yamoxy filters by domain, without reading your pages.</div>
 </section>
 
 <section id="limits">
-<div class="sec-head"><span class="num">11</span><h2>Limits</h2></div>
+<div class="sec-head"><span class="num">12</span><h2>Limits</h2></div>
 <p class="lead">Yamoxy makes getting around it hard, not impossible. What it doesn't cover, and what to do about it.</p>
 <table>
 <tr><th>Limit</th><th>What to do</th></tr>
 <tr><td><strong>Administrator account.</strong> The child can undo everything: proxy, settings, uninstall.</td><td>A standard account for the child. Keep the administrator password to yourself.</td></tr>
 <tr><td><strong>VPNs, VPN extensions, Tor.</strong> A VPN app already installed, a VPN or proxy extension in Chrome, Edge or Brave, Opera's built-in VPN, Brave's Tor windows, Tor Browser.</td><td><strong>Bypass tools</strong> category: it blocks downloading them and most of these services. macOS Screen Time to limit apps.</td></tr>
 <tr><td><strong>Apps that ignore the proxy.</strong> Some games and messaging apps connect directly.</td><td>Screen Time: System Settings → Screen Time → App Limits.</td></tr>
-<tr><td><strong>Force quit.</strong> Without the protection of all accounts, filtering goes on, but social network schedules stay frozen until Yamoxy restarts.</td><td><span class="ui">Protect All Accounts…</span> (section 1): closing or stopping Yamoxy no longer changes anything.</td></tr>
+<tr><td><strong>Force quit.</strong> Without the protection of all accounts, filtering goes on, but social network schedules stay frozen until Yamoxy restarts.</td><td><span class="ui">Protect All Accounts…</span> (section 2): closing or stopping Yamoxy no longer changes anything.</td></tr>
 <tr><td><strong>Yamoxy's files.</strong> Without the protection of all accounts, settings are in the user's folder. A savvy child, in that account, can change them.</td><td><span class="ui">Protect All Accounts…</span>: the settings are then out of reach of a standard account.</td></tr>
 <tr><td><strong>Other accounts on the Mac.</strong> Without the protection of all accounts, Yamoxy filters while it's open in the session.</td><td><span class="ui">Protect All Accounts…</span>, or open Yamoxy in each account.</td></tr>
 <tr><td><strong>Same settings for everyone.</strong> All accounts on the Mac share the same lists and schedules.</td><td>No per-account settings yet. <span class="ui">Parent Mode…</span> allows a pause from the child's account.</td></tr>
@@ -283,7 +315,7 @@
 </section>
 
 <section id="problems">
-<div class="sec-head"><span class="num">12</span><h2>Common problems</h2></div>
+<div class="sec-head"><span class="num">13</span><h2>Common problems</h2></div>
 <div class="faq"><b>No internet?</b>Yamoxy fixes it by itself within seconds. Otherwise: <span class="ui">General</span> → <span class="ui">Remove proxy</span>, or quit Yamoxy.</div>
 <div class="faq"><b>No internet while Yamoxy is closed?</b>That's <em>Cut internet when Yamoxy is closed</em>. Open Yamoxy: filtering and internet come back.</div>
 <div class="faq"><b>A site is blocked by mistake?</b>Add it to the allowlist (Domains tab).</div>
@@ -295,7 +327,7 @@
 </section>
 
 <section id="uninstall">
-<div class="sec-head"><span class="num">13</span><h2>Uninstall</h2></div>
+<div class="sec-head"><span class="num">14</span><h2>Uninstall</h2></div>
 <p class="lead">Two ways, same result.</p>
 <ul>
 <li>On the <code>.dmg</code>: double-click <strong>Uninstall Yamoxy</strong>.</li>
@@ -307,7 +339,7 @@
 </section>
 
 <section id="privacy">
-<div class="sec-head"><span class="num">14</span><h2>Privacy</h2></div>
+<div class="sec-head"><span class="num">15</span><h2>Privacy</h2></div>
 <p class="lead">Your data stays on your Mac.</p>
 <ul>
 <li>No personal data is sent.</li>
