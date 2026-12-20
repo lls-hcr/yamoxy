@@ -180,6 +180,7 @@ final class ServiceLink: ObservableObject {
         case .off: status.filteringEnabled = false
         case .problem(.privoxyDown): status.privoxyListening = false
         case .problem(.proxyNotSet): status.systemProxyOK = false
+        case .problem(.proxyNotApplied): status.systemProxyOK = false; status.proxyNotApplied = true
         case .problem(.unreachable): break
         }
         if case .protectedByAccount(let account) = protection {

@@ -54,6 +54,8 @@ public enum ServiceProtection: Equatable, Sendable {
         case privoxyDown
         /// Le proxy du Mac ne passe pas par le Privoxy du service : rien n'est filtré.
         case proxyNotSet
+        /// Le proxy est bien enregistré, mais macOS ne l'applique pas : le réécrire n'y change rien.
+        case proxyNotApplied
     }
 
     public var isProtected: Bool {
@@ -72,7 +74,7 @@ public enum ServiceProtection: Equatable, Sendable {
     public static func evaluate(_ reply: ServiceReply?, reachable: Bool, at now: Date = Date()) -> ServiceProtection {
         guard reachable, let status = reply?.status else { return .problem(.unreachable) }
         if !status.privoxyListening { return .problem(.privoxyDown) }
-        if !status.systemProxyOK { return .problem(.proxyNotSet) }
+        if !status.systemProxyOK { return .problem(status.proxyNotApplied == true ? .proxyNotApplied : .proxyNotSet) }
         if !status.filteringEnabled {
             if let until = status.pausedUntil, until > now { return .paused(until: until) }
             return .off

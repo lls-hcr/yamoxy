@@ -39,6 +39,9 @@ public enum YamoxyService {
         public var firefoxLocked = false
         /// Une mise à jour des listes est en cours.
         public var applyingLists = false
+        /// Le proxy est enregistré sur tous les réseaux du Mac, mais macOS ne l'applique pas (VPN qui prend
+        /// tout le trafic, configuration réseau temporaire). Facultatif : absent des services plus anciens.
+        public var proxyNotApplied: Bool?
 
         public init(version: String, pid: Int32, startedAt: Date, updatedAt: Date, port: Int, privoxyListening: Bool,
                     privoxyRestarts: Int, profileName: String, filteringEnabled: Bool, listsAppliedAt: Date?,

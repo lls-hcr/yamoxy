@@ -438,7 +438,10 @@ struct StatusHeader: View {
                 Problem(text: L("app.problem.noPrivoxy"))
             } else {
                 if !model.privoxyRunning { Problem(text: L("app.problem.notRunning")) }
-                if !model.systemProxyOK {
+                if !model.systemProxyOK, model.viaService, model.child.reply?.status?.proxyNotApplied == true {
+                    // Enregistré partout mais pas appliqué par macOS : « Configurer » n'y changerait rien.
+                    Problem(text: L("app.problem.proxyIgnored"))
+                } else if !model.systemProxyOK {
                     HStack {
                         Problem(text: L("app.problem.noProxy"))
                         Button(L("app.proxy.configure")) { model.configureSystemProxy(true) }.controlSize(.small)

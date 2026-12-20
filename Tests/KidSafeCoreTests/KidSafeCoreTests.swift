@@ -969,25 +969,26 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(AdvancedSettings.normalizeBypass("https://intranet.corp.example/x") == "intranet.corp.example")
         #expect(AdvancedSettings.normalizeBypass("192.168.1.10") == "192.168.1.10")
         #expect(AdvancedSettings.normalizeBypass("pas valide") == nil)
-        let a = AdvancedSettings(proxyBypass: ["localhost", "corp.example"], localNetworkDirect: false)
-        #expect(a.bypassDomains == ["localhost", "127.0.0.1", "*.local", "corp.example"])
+        let a = AdvancedSettings(proxyBypass: ["localhost", "corp.example"])
+        #expect(a.bypassDomains == AdvancedSettings.systemBypass + ["corp.example"])
     }
 
-    @Test func localNetworkGoesDirectByDefault() throws {
-        // Par défaut, et pour les réglages enregistrés avant la 0.9.6 : le réseau local ne passe pas par Privoxy.
+    /// Règle fixe : ce Mac et le réseau local ne passent jamais par le proxy, quels que soient les réglages enregistrés.
+    @Test func localAddressesNeverGoThroughTheProxy() throws {
+        let must = ["localhost", "127.0.0.1", "127.0.0.0/8", "*.local", "169.254.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+        #expect(AdvancedSettings.systemBypass == must)
+        #expect(AdvancedSettings().bypassDomains == must)
+        // Les ajouts du parent viennent après, sans doublon.
         let fresh = AdvancedSettings(proxyBypass: ["192.168.1.1", "192.168.0.0/16", "corp.example"])
-        #expect(fresh.localNetworkDirect)
-        #expect(fresh.bypassDomains == ["localhost", "127.0.0.1", "*.local", "169.254.0.0/16", "10.0.0.0/8", "172.16.0.0/12",
-                                        "192.168.0.0/16", "192.168.1.1", "corp.example"])
-        let old = try JSONDecoder().decode(AdvancedSettings.self, from: Data(#"{"logBlocked":false,"proxyBypass":["corp.example"]}"#.utf8))
-        #expect(old.localNetworkDirect)
-        #expect(old.bypassDomains.contains("192.168.0.0/16"))
-        // Case décochée : seules les exclusions de base et celles du parent restent ; le choix est enregistré.
-        var off = old
-        off.localNetworkDirect = false
-        #expect(off.bypassDomains == ["localhost", "127.0.0.1", "*.local", "corp.example"])
-        let saved = try JSONDecoder().decode(AdvancedSettings.self, from: JSONEncoder().encode(off))
-        #expect(!saved.localNetworkDirect)
+        #expect(fresh.bypassDomains == must + ["192.168.1.1", "corp.example"])
+        // Réglages d'avant la 0.9.6 (sans la case), et réglages 0.9.6 où la case avait été décochée : même règle.
+        for json in [#"{"logBlocked":false,"proxyBypass":["corp.example"]}"#,
+                     #"{"logBlocked":false,"proxyBypass":["corp.example"],"localNetworkDirect":false}"#] {
+            let old = try JSONDecoder().decode(AdvancedSettings.self, from: Data(json.utf8))
+            #expect(old.bypassDomains == must + ["corp.example"])
+            let saved = try JSONDecoder().decode(AdvancedSettings.self, from: JSONEncoder().encode(old))
+            #expect(saved == old)
+        }
     }
 
     @Test func olderCatalogsGetDefaultAdvancedSettings() throws {
@@ -2251,6 +2252,30 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         // Proxy absent : rien n'est filtré, même si le filtrage est « activé » ou en pause.
         #expect(ServiceProtection.evaluate(reply { $0.systemProxyOK = false; $0.filteringEnabled = false }, reachable: true, at: t0) == .problem(.proxyNotSet))
         #expect(!ServiceProtection.evaluate(reply { $0.filteringEnabled = false }, reachable: true, at: t0).isProtected)
+    }
+
+    /// Proxy enregistré partout mais pas appliqué par macOS (VPN, configuration réseau temporaire) : un état à part,
+    /// puisque « Configurer » n'y peut rien.
+    @Test func aProxyThatMacOSDoesNotApplyIsItsOwnProblem() throws {
+        let ignored = reply { $0.systemProxyOK = false; $0.proxyNotApplied = true }
+        #expect(ServiceProtection.evaluate(ignored, reachable: true, at: t0) == .problem(.proxyNotApplied))
+        #expect(!ServiceProtection.evaluate(ignored, reachable: true, at: t0).isProtected)
+        // Le proxy appliqué l'emporte sur un drapeau resté levé ; un filtre arrêté passe avant.
+        #expect(ServiceProtection.evaluate(reply { $0.proxyNotApplied = true }, reachable: true, at: t0) == .protected)
+        #expect(ServiceProtection.evaluate(reply { $0.systemProxyOK = false; $0.proxyNotApplied = true; $0.privoxyListening = false },
+                                           reachable: true, at: t0) == .problem(.privoxyDown))
+        // Un autre compte qui filtre vaut toujours protection.
+        let other = ProxyOwner(owner: .otherAccount("camille"), endpoint: .init(host: "127.0.0.1", port: 8128), filtering: true)
+        #expect(ServiceProtection.evaluate(ignored, reachable: true, legacy: other, at: t0) == .protectedByAccount("camille"))
+        // État publié par un service plus ancien, sans ce champ : lu sans erreur, comme « proxy absent ».
+        var data = try ServiceReply.encoder.encode(reply { $0.systemProxyOK = false }.status!)
+        var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        json.removeValue(forKey: "proxyNotApplied")
+        data = try JSONSerialization.data(withJSONObject: json)
+        let old = try ServiceReply.decoder.decode(YamoxyService.Status.self, from: data)
+        #expect(old.proxyNotApplied == nil)
+        var r = reply(); r.status = old
+        #expect(ServiceProtection.evaluate(r, reachable: true, at: t0) == .problem(.proxyNotSet))
     }
 
     @Test func allowingASiteFromParentMode() {

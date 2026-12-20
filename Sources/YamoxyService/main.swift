@@ -49,6 +49,10 @@ final class Service: @unchecked Sendable {
     var pushedBypass: [String]?
     /// Un réglage du proxy du Mac est en cours (voir `syncProxy`).
     var proxyBusy = false
+    /// Pas de nouvelle réécriture du proxy avant cette heure, après un échec.
+    var proxyRetryAfter: Date?
+    /// Le proxy est enregistré partout, mais macOS ne l'applique pas.
+    var proxyIgnored = false
     /// Dernières vérifications lentes (`lsof`, `ps`, `scutil`, préférences de Firefox). Elles lancent des
     /// programmes, qui peuvent prendre des secondes quand le Mac est chargé (changement de session) : faites à
     /// part sur `probeQueue`, jamais pendant une réponse à une app. Les réponses lisent ce dernier relevé.
@@ -250,7 +254,7 @@ final class Service: @unchecked Sendable {
     }
 
     /// Met le proxy du Mac en accord avec `takesOverSystemProxy`.
-    func syncProxy(removeIfOff: Bool = false) {
+    func syncProxy(removeIfOff: Bool = false, asked: Bool = false) {
         guard Ctx.isRoot, !proxyBusy else { return }
         let endpoint = self.endpoint, port = self.port
         if store.takesOverSystemProxy {
@@ -258,21 +262,51 @@ final class Service: @unchecked Sendable {
             let bypass = catalog.advanced.bypassDomains
             let changed = bypass != pushedBypass
             guard probe.privoxyUp else { return }
+            // Déjà appliqué (lu à chaque tour) : rien à écrire, et une erreur passée n'a plus cours.
+            if probe.proxyOK, !changed { proxyRetryAfter = nil; proxyIgnored = false; noteProxy(nil); return }
+            // Après un échec, on n'insiste pas : chaque réécriture fait recharger toute la configuration réseau du
+            // Mac. Nouvel essai au bout de cinq minutes, ou tout de suite si le parent le demande (« Configurer »).
+            if !asked, let wait = proxyRetryAfter, Date() < wait, !changed || pushedBypass == nil { return }
             // `networksetup` passe sur chaque réseau du Mac : jusqu'à 30 s. Fait à part, pour que le service
             // continue de répondre aux apps pendant ce temps.
             proxyBusy = true
             DispatchQueue.global(qos: .userInitiated).async { [self] in
-                guard changed || !SystemStatus.systemProxyPointsTo(endpoint) else { queue.async { self.proxyBusy = false }; return }
+                guard changed || !SystemStatus.systemProxyPointsTo(endpoint) else {
+                    queue.async { self.proxyBusy = false; self.proxyRetryAfter = nil; self.noteProxy(nil) }
+                    return
+                }
+                // Déjà enregistré sur tous les réseaux, mais macOS ne l'applique pas (le Mac vient de changer de
+                // réseau, ou une autre configuration a pris la main) : le réécrire n'y changerait rien.
+                let all = SystemStatus.networkServices()
+                if !changed, !asked, !all.isEmpty, Set(SystemStatus.servicesUsingProxy(endpoint, among: all)) == Set(all) {
+                    queue.async {
+                        self.proxyBusy = false
+                        self.proxyRetryAfter = Date().addingTimeInterval(300)
+                        self.proxyIgnored = true
+                        self.noteProxy("Proxy du Mac : enregistré sur tous les réseaux, mais macOS ne l'applique pas")
+                        self.publish()
+                    }
+                    return
+                }
                 SystemStatus.bypassDomains = bypass
                 let err = SystemStatus.setSystemProxy(endpoint, enable: true, prompt: nil)
+                // En root l'écriture réussit : un échec ici veut dire que macOS n'applique pas ce qui est enregistré.
+                let saved = err != nil && !all.isEmpty
+                    && Set(SystemStatus.servicesUsingProxy(endpoint, among: all)) == Set(all)
                 queue.async {
                     self.proxyBusy = false
                     if let err {
-                        self.lastError = "Proxy du Mac : \(err)"; log(self.lastError!)
+                        if saved { self.pushedBypass = bypass }
+                        self.proxyIgnored = saved
+                        self.proxyRetryAfter = Date().addingTimeInterval(300)
+                        self.noteProxy(saved ? "Proxy du Mac : enregistré sur tous les réseaux, mais macOS ne l'applique pas"
+                                             : "Proxy du Mac : \(err)")
                     } else {
                         self.pushedBypass = bypass
                         self.probe.proxyOK = true
-                        self.lastError = nil
+                        self.proxyIgnored = false
+                        self.proxyRetryAfter = nil
+                        self.noteProxy(nil)
                         log("Proxy du Mac dirigé vers le port \(port)")
                     }
                     self.publish()
@@ -289,6 +323,17 @@ final class Service: @unchecked Sendable {
                     self.publish()
                 }
             }
+        }
+    }
+
+    /// Erreur du proxy du Mac : gardée pour l'état, écrite au journal seulement quand elle change.
+    private func noteProxy(_ error: String?) {
+        if let error {
+            if lastError != error { log(error) }
+            lastError = error
+        } else if lastError?.hasPrefix("Proxy du Mac") == true {
+            log("Proxy du Mac : de nouveau appliqué")
+            lastError = nil
         }
     }
 
@@ -400,6 +445,7 @@ final class Service: @unchecked Sendable {
             profileName: store.profile(forAccount: nil).name, filteringEnabled: catalog.filteringEnabled,
             listsAppliedAt: listsAppliedAt, takesOverSystemProxy: store.takesOverSystemProxy,
             systemProxyOK: probe.proxyOK, lastError: lastError)
+        s.proxyNotApplied = store.takesOverSystemProxy && !probe.proxyOK && proxyIgnored
         let now = Date()
         s.pausedUntil = catalog.filteringEnabled ? nil : catalog.pausedUntil
         s.blockedServices = catalog.filteringEnabled ? catalog.blockedServices(at: now).map(\.id) : []
@@ -428,7 +474,7 @@ final class Service: @unchecked Sendable {
                 switch effect {
                 case .save: save()
                 case .reapply, .refreshLists: reapply()
-                case .proxy: refreshProbe { [self] in syncProxy(removeIfOff: true) }
+                case .proxy: refreshProbe { [self] in syncProxy(removeIfOff: true, asked: true) }
                 case .restartPrivoxy:
                     controller?.restart()
                     log("Privoxy redémarré à la demande")

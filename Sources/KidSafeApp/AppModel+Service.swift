@@ -168,6 +168,7 @@ extension AppModel {
         // Le service pose la règle lui-même : pas de mot de passe administrateur.
         if servicePush(.setFirefoxLock(on)) {
             if on, firefoxLocked { notice(L("firefox.done")) }
+            else if !on, !firefoxLocked, firefoxRunning { notice(L("firefox.removed")) }
         } else if let err = lastError {
             lastError = L("firefox.error", err)
         }

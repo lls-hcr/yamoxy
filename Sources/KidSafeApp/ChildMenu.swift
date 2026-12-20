@@ -143,6 +143,8 @@ struct ChildHeader: View {
                 Problem(text: L("child.problem.privoxy"))
             case .problem(.proxyNotSet):
                 Problem(text: L("child.problem.proxy"))
+            case .problem(.proxyNotApplied):
+                Problem(text: L("child.problem.proxyIgnored"))
             }
         }
     }

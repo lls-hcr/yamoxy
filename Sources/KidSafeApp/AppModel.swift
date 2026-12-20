@@ -534,6 +534,9 @@ final class AppModel: ObservableObject {
         mutate(locked: locked, apply: false) { $0.blockWhenClosed = on }
     }
 
+    /// Firefox ne lit ses règles qu'à son lancement : ouvert, il garde l'ancienne jusqu'à ce qu'on le relance.
+    var firefoxRunning: Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: FirefoxPolicy.bundleID).isEmpty }
+
     var firefoxInstalled: Bool { NSWorkspace.shared.urlForApplication(withBundleIdentifier: FirefoxPolicy.bundleID) != nil }
 
     /// Verrouille (ou libère) le proxy dans Firefox. macOS demande le mot de passe administrateur.
@@ -551,6 +554,7 @@ final class AppModel: ObservableObject {
                 self.firefoxLocked = state
                 if let err, !AdminShell.isCancel(err) { self.lastError = L("firefox.error", err) }
                 else if err == nil, on, state { self.notice(L("firefox.done")) }
+                else if err == nil, !on, !state, self.firefoxRunning { self.notice(L("firefox.removed")) }
             }
         }
     }

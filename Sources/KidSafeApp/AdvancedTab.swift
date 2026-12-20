@@ -84,9 +84,8 @@ struct AdvancedTab: View {
 
             // Adresses qui ne passent pas par le filtre
             Section(L("adv.bypass")) {
-                Toggle(L("adv.localNetwork"), isOn: Binding(get: { model.catalog.advanced.localNetworkDirect },
-                                                            set: { model.setLocalNetworkDirect($0) }))
-                Text(L("adv.localNetwork.help")).font(.caption).foregroundStyle(.secondary)
+                // Règle fixe, sans case : ce Mac et le réseau local ne passent jamais par le filtre.
+                Text(L("adv.bypass.always")).font(.callout).fixedSize(horizontal: false, vertical: true)
                 // Autres adresses : le recours pour un VPN, un intranet ou une app qui supporte mal le proxy.
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L("adv.bypass.other"))
@@ -105,8 +104,6 @@ struct AdvancedTab: View {
                         Button { model.removeBypass(d) } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless)
                     }
                 }
-                Text(L("adv.bypass.always", AdvancedSettings.systemBypass.joined(separator: ", ")))
-                    .font(.caption).foregroundStyle(.tertiary)
             }
 
             // Plus tard : filtrer d'autres appareils (iPad, téléphone) via ce Mac
