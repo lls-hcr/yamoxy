@@ -353,7 +353,12 @@ struct ProtectionSettings: View {
                 Label(L("service.active"), systemImage: "checkmark.shield")
                 Text(L("service.activeHelp")).font(.caption).foregroundStyle(.secondary)
                 // Les comptes de ce Mac, tous protégés par le service.
-                LabeledContent(L(model.singleAccount ? "setup.accounts.single" : "setup.accounts")) { AccountsList().frame(maxWidth: 300) }
+                // Sur toute la largeur : nom, rôle et case « Filtré » tiennent sur une ligne.
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L("setup.accounts.mac"))
+                    AccountsList(editable: true).padding(.leading, 4)
+                }
+                Text(L("setup.account.filtered.help")).font(.caption).foregroundStyle(.secondary)
             } else {
                 Toggle(L("protect.blockWhenClosed"), isOn: Binding(get: { model.catalog.keepsProxyWhenClosed },
                                                                    set: { model.setBlockWhenClosed($0) }))

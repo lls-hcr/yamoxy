@@ -1958,6 +1958,109 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(l.store.parentPassword == nil)
     }
 
+    // MARK: 0.11, « Filtrer ce compte »
+
+    private let parent = ServiceClientInfo(uid: 501, isAdmin: true, account: "camille")
+    private let kid = ServiceClientInfo(uid: 502, isAdmin: false, account: "lou")
+
+    @Test func everyAccountIsFilteredByDefault() {
+        var l = logic()
+        var s = ServiceSession()
+        #expect(l.store.unfilteredAccounts.isEmpty)
+        #expect(l.store.isFiltered(account: "lou") && l.store.isFiltered(account: "camille"))
+        // Fenêtre d'ouverture de session (aucun compte à l'écran) : filtrée.
+        #expect(l.store.isFiltered(account: nil))
+        let r = l.handle(.status, client: kid, session: &s, at: t0).reply
+        #expect(r.accountFiltered == true)
+    }
+
+    @Test func aParentCanStopFilteringAnAccount() {
+        var l = logic()
+        var a = ServiceSession(), c = ServiceSession()
+        let off = l.handle(.setAccountFiltered(account: "camille", filtered: false), client: parent, session: &a, at: t0)
+        #expect(off.reply.error == nil && off.effects == [.save, .screenAccount])
+        #expect(off.reply.unfilteredAccounts == ["camille"] && off.reply.accountFiltered == false)
+        #expect(!l.store.isFiltered(account: "camille") && l.store.isFiltered(account: "lou"))
+        // L'enfant voit son propre état, pas la liste.
+        let seen = l.handle(.status, client: kid, session: &c, at: t0).reply
+        #expect(seen.accountFiltered == true && seen.unfilteredAccounts == nil)
+        // Redemander la même chose ne réécrit rien.
+        #expect(l.handle(.setAccountFiltered(account: "camille", filtered: false), client: parent, session: &a, at: t0).effects.isEmpty)
+        let on = l.handle(.setAccountFiltered(account: "camille", filtered: true), client: parent, session: &a, at: t0)
+        #expect(on.effects == [.save, .screenAccount] && on.reply.unfilteredAccounts == [])
+    }
+
+    @Test func onlyAnAdminWithThePasswordChoosesWhoIsFiltered() {
+        var l = logic(password: "secret")
+        var a = ServiceSession(), c = ServiceSession()
+        // Un compte standard ne peut pas se sortir du filtrage, même avec le mot de passe parent.
+        #expect(l.handle(.setAccountFiltered(account: "lou", filtered: false), client: kid, session: &c, at: t0).reply.error == .adminOnly)
+        _ = l.handle(.unlock(password: "secret"), client: kid, session: &c, at: t0)
+        #expect(l.handle(.setAccountFiltered(account: "lou", filtered: false), client: kid, session: &c, at: t0).reply.error == .adminOnly)
+        // Un administrateur : le mot de passe parent d'abord.
+        #expect(l.handle(.setAccountFiltered(account: "lou", filtered: false), client: parent, session: &a, at: t0).reply.error == .locked)
+        _ = l.handle(.unlock(password: "secret"), client: parent, session: &a, at: t0)
+        #expect(l.handle(.setAccountFiltered(account: "lou", filtered: false), client: parent, session: &a, at: t0).reply.error == nil)
+        #expect(l.store.isFiltered(account: "lou") == false)
+        // Un nom qui n'est pas un nom court de compte est refusé.
+        for bad in ["", "a b", "../x", "lou\nroot"] {
+            #expect(l.handle(.setAccountFiltered(account: bad, filtered: false), client: parent, session: &a, at: t0).reply.error == .invalid)
+        }
+    }
+
+    @Test func unfilteredAccountsSurviveSavingAndOldFilesStillLoad() throws {
+        var store = ProfileStore.fresh(catalog: .default, name: "Ce Mac")
+        let first = store.setFiltered(false, account: "sacha")
+        let second = store.setFiltered(false, account: "camille")
+        let again = store.setFiltered(false, account: "camille")
+        #expect(first && second && !again)
+        #expect(store.unfilteredAccounts == ["camille", "sacha"])
+        let data = try JSONEncoder().encode(store)
+        #expect(try JSONDecoder().decode(ProfileStore.self, from: data).unfilteredAccounts == ["camille", "sacha"])
+        // Fichier de la 0.10 : pas de liste, tout le monde filtré.
+        var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        json["unfilteredAccounts"] = nil
+        let old = try JSONDecoder().decode(ProfileStore.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(old.unfilteredAccounts.isEmpty && old.isFiltered(account: "camille"))
+    }
+
+    @Test func theMenuSaysWhenTheAccountOnScreenIsNotFiltered() {
+        var status = YamoxyService.Status(version: "0.11.0", pid: 1, startedAt: t0, updatedAt: t0, port: 8198,
+                                          privoxyListening: true, privoxyRestarts: 0, profileName: "Ce Mac", filteringEnabled: true,
+                                          listsAppliedAt: t0, takesOverSystemProxy: true, systemProxyOK: true, lastError: nil)
+        #expect(ServiceProtection.evaluate(status: status, at: t0) == .protected)
+        status.screenAccountUnfiltered = true
+        #expect(ServiceProtection.evaluate(status: status, at: t0) == .accountUnfiltered)
+        #expect(!ServiceProtection.accountUnfiltered.isProtected)
+        // Une panne ou une pause passent avant : elles concernent tous les comptes.
+        status.systemProxyOK = false
+        #expect(ServiceProtection.evaluate(status: status, at: t0) == .problem(.proxyNotSet))
+        status.systemProxyOK = true; status.filteringEnabled = false
+        #expect(ServiceProtection.evaluate(status: status, at: t0) == .off)
+        // Compte non filtré resté en arrière-plan : son app ne dit pas « Protection active ».
+        status.filteringEnabled = true; status.screenAccountUnfiltered = nil
+        var l = logic()
+        var a = ServiceSession()
+        _ = l.handle(.setAccountFiltered(account: "camille", filtered: false), client: parent, session: &a, at: t0)
+        var mine = l.handle(.status, client: parent, session: &a, at: t0).reply
+        mine.status = status
+        #expect(ServiceProtection.evaluate(mine, reachable: true, at: t0) == .accountUnfiltered)
+        var theirs = l.handle(.status, client: kid, session: &a, at: t0).reply
+        theirs.status = status
+        #expect(ServiceProtection.evaluate(theirs, reachable: true, at: t0) == .protected)
+    }
+
+    @Test func aRelayedConfigGoesBackToFilteringWithItsLists() {
+        let base = "listen-address 127.0.0.1:8198\n"
+        let filtering = PrivoxyConfigEditor.apply(actionFiles: ["a.action", "b.action"], to: base, options: .init())
+        var relay = PrivoxyConfigEditor.Options()
+        relay.relay = true
+        let relayed = PrivoxyConfigEditor.apply(actionFiles: PrivoxyConfigEditor.managedActionFiles(in: filtering), to: filtering, options: relay)
+        #expect(relayed != filtering && !PrivoxyConfigEditor.isPaused(relayed))
+        let back = PrivoxyConfigEditor.apply(actionFiles: PrivoxyConfigEditor.managedActionFiles(in: relayed), to: relayed, options: .init())
+        #expect(back == filtering)
+    }
+
     @Test func adminsCanBeExemptedFromTheParentPassword() {
         var l = logic(password: "secret")
         var a = ServiceSession(), c = ServiceSession()

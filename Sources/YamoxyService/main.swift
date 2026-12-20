@@ -76,6 +76,12 @@ final class Service: @unchecked Sendable {
     /// du Mac est retiré, mais les réglages restent sur le disque : si l'app revient, il reprend tel quel.
     var presence = AppPresenceWatch()
     var suspended = false
+    /// Le compte à l'écran n'est pas filtré (choix du parent) : Privoxy est en simple relais.
+    var screenUnfiltered = false
+    /// Tests seulement (commande `screen`) : compte à l'écran imposé.
+    var screenOverride: String?
+    var hasScreenOverride = false
+    var screenWatch: SCDynamicStore?
     /// Désinstallé ou en veille : plus de minuterie, plus d'écriture, plus de Privoxy à surveiller.
     var idle: Bool { uninstalled || suspended }
     /// Apps d'autres sessions déjà relancées après une mise à jour (une tentative par processus).
@@ -276,6 +282,62 @@ final class Service: @unchecked Sendable {
         return uid
     }
 
+    /// Nom court du compte dont la session est à l'écran (nil à la fenêtre d'ouverture de session). Hors root
+    /// (dossier de test), le compte qui a lancé le service, ou celui de la commande `screen`.
+    func screenAccount() -> String? {
+        if hasScreenOverride { return screenOverride }
+        guard Ctx.isRoot else { return NSUserName() }
+        var uid: uid_t = 0
+        guard let name = SCDynamicStoreCopyConsoleUser(nil, &uid, nil) as String?, name != "loginwindow" else { return nil }
+        return name
+    }
+
+    /// Le filtrage suit le compte affiché à l'écran : si le parent a décoché « Filtrer ce compte » pour lui,
+    /// Privoxy passe en simple relais (`toggle 0`, même adresse, listes gardées) ; sinon il filtre. Seule la
+    /// config change : rien n'est téléchargé, aucune connexion n'est coupée. Sans effet si rien n'a changé.
+    func syncScreenAccount() {
+        guard !idle, let installer else { return }
+        let account = screenAccount()
+        let unfiltered = !store.isFiltered(account: account)
+        var options = PrivoxyConfigEditor.Options(catalog: catalog)
+        options.relay = unfiltered
+        do { try installer.updateOptions(options) } catch {
+            lastError = "Compte à l'écran : \(error.localizedDescription)"; log(lastError!)
+            return
+        }
+        guard unfiltered != screenUnfiltered else { return }
+        screenUnfiltered = unfiltered
+        log(unfiltered ? "Compte \(account ?? "?") à l'écran : non filtré (choix du parent)"
+                       : "Compte \(account ?? "aucun") à l'écran : filtrage repris")
+        publish()
+    }
+
+    /// macOS prévient dès que le compte à l'écran change (ouverture de session, permutation rapide) : le
+    /// filtrage est revu tout de suite, sans attendre le tic suivant.
+    func watchScreenAccount() {
+        guard Ctx.isRoot, screenWatch == nil else { return }
+        var context = SCDynamicStoreContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
+                                            retain: nil, release: nil, copyDescription: nil)
+        guard let watch = SCDynamicStoreCreate(nil, "app.kidsafe.KidSafe.service.screen" as CFString, { _, _, info in
+            guard let info else { return }
+            Unmanaged<Service>.fromOpaque(info).takeUnretainedValue().syncScreenAccount()
+        }, &context) else { return }
+        SCDynamicStoreSetNotificationKeys(watch, ["State:/Users/ConsoleUser"] as CFArray, nil)
+        SCDynamicStoreSetDispatchQueue(watch, queue)
+        screenWatch = watch
+    }
+
+    /// Un compte supprimé du Mac sort de la liste des comptes non filtrés : un nouveau compte du même nom
+    /// repart filtré. Seulement si l'annuaire répond (sinon on ne conclut rien).
+    func pruneUnfilteredAccounts() {
+        guard Ctx.isRoot, !store.unfilteredAccounts.isEmpty, getpwnam("root") != nil else { return }
+        for name in store.unfilteredAccounts where getpwnam(name) == nil {
+            logic.store.setFiltered(true, account: name)
+            log("Compte \(name) supprimé du Mac : retiré des comptes non filtrés")
+            save()
+        }
+    }
+
     /// Toutes les 2 s : nouvelles lignes du journal de Privoxy, pour la fenêtre « site bloqué ».
     func pollBlocks() {
         guard !idle, catalog.notifyBlocked, catalog.filteringEnabled, let installer else { blockNotifier = nil; return }
@@ -326,6 +388,9 @@ final class Service: @unchecked Sendable {
                 else { self.listsAppliedAt = Date(); self.lastError = nil; log("Listes appliquées") }
                 if Ctx.isRoot, let dir = self.installer?.confDir { self.secure(dir) }
                 if self.applyAgain { self.applyAgain = false; self.reapply() }
+                // L'installation des listes réécrit la config en mode filtrant : on remet le relais si le compte
+                // à l'écran n'est pas filtré.
+                else { self.syncScreenAccount() }
                 self.publish()
             }
         }
@@ -459,6 +524,8 @@ final class Service: @unchecked Sendable {
         }
         ticks += 1
         if ticks % 20 == 0, catalog.recordsBlocks, let logFile { BlockLog.trim(logFile) }   // toutes les 5 minutes
+        if ticks % 20 == 0 { pruneUnfilteredAccounts() }
+        syncScreenAccount()   // filet : macOS prévient déjà à chaque changement de compte à l'écran
         let hours = catalog.refreshHours
         if catalog.filteringEnabled, hours > 0, let last = listsAppliedAt, now.timeIntervalSince(last) > Double(hours) * 3600 { reapply() }
         publish()
@@ -596,6 +663,7 @@ final class Service: @unchecked Sendable {
             listsAppliedAt: listsAppliedAt, takesOverSystemProxy: store.takesOverSystemProxy,
             systemProxyOK: probe.proxyOK, lastError: lastError)
         s.proxyNotApplied = store.takesOverSystemProxy && !probe.proxyOK && proxyIgnored
+        s.screenAccountUnfiltered = screenUnfiltered ? true : nil
         let now = Date()
         s.pausedUntil = catalog.filteringEnabled ? nil : catalog.pausedUntil
         s.blockedServices = catalog.filteringEnabled ? catalog.blockedServices(at: now).map(\.id) : []
@@ -629,6 +697,7 @@ final class Service: @unchecked Sendable {
                 case .save: save()
                 case .reapply, .refreshLists: reapply()
                 case .proxy: refreshProbe { [self] in syncProxy(removeIfOff: true, asked: true) }
+                case .screenAccount: syncScreenAccount()
                 case .restartPrivoxy:
                     controller?.restart()
                     log("Privoxy redémarré à la demande")
@@ -671,6 +740,7 @@ final class Service: @unchecked Sendable {
         case .setPassword: return "setPassword"
         case .setTakeover: return "setTakeover"
         case .setAdminsUnlocked(let on): return "setAdminsUnlocked(\(on))"
+        case .setAccountFiltered(let account, let filtered): return "setAccountFiltered(\(account), \(filtered))"
         case .refreshLists: return "refreshLists"
         case .restartPrivoxy: return "restartPrivoxy"
         case .setFirefoxLock(let on): return "setFirefoxLock(\(on))"
@@ -786,7 +856,7 @@ final class Service: @unchecked Sendable {
     /// Tests seulement (dossier de test, hors root) : `pause 30`, `resume`, `block d`, `unblock d`, `refresh`,
     /// `lists a,b`, `restart`, `relaunch` (fin du service comme après une mise à jour : Privoxy reste en marche).
     func readTestCommands() {
-        let me = ServiceClientInfo(uid: getuid(), isAdmin: true)
+        let me = ServiceClientInfo(uid: getuid(), isAdmin: true, account: NSUserName())
         var session = ServiceSession()
         while let line = readLine() {
             let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
@@ -810,6 +880,13 @@ final class Service: @unchecked Sendable {
                     let a = BlockAlert.visible(recentBlock, to: getuid(), consoleUID: Self.consoleUID(), now: Date())
                     log("Test : dernier blocage à montrer : \(a.map { "\($0.site) (\($0.reason))" } ?? "aucun")")
                 case "relaunch": log("Test : fin du service, Privoxy reste en marche"); exit(0)
+                case "screen":   // compte à l'écran imposé : `screen lou`, `screen -` (fenêtre de connexion)
+                    hasScreenOverride = true
+                    screenOverride = arg == "-" || arg.isEmpty ? nil : arg
+                    syncScreenAccount()
+                case "account":   // `account lou off` : ne plus filtrer ce compte ; `account lou on`
+                    let words = arg.split(separator: " ").map(String.init)
+                    if words.count == 2 { request = .setAccountFiltered(account: words[0], filtered: words[1] != "off") }
                 case "uninstall": request = .uninstall
                 default: log("Test : commande inconnue « \(cmd) »")
                 }
@@ -837,7 +914,8 @@ final class Peer: NSObject, YamoxyServiceXPC, @unchecked Sendable {
 
     init(service: Service, uid: uid_t) {
         self.service = service
-        client = ServiceClientInfo(uid: uid, isAdmin: YamoxyService.isAdmin(uid: uid))
+        client = ServiceClientInfo(uid: uid, isAdmin: YamoxyService.isAdmin(uid: uid),
+                                   account: getpwuid(uid).map { String(cString: $0.pointee.pw_name) })
     }
 
     func send(_ request: Data, reply: @escaping @Sendable (Data) -> Void) {
@@ -881,6 +959,7 @@ func runService() -> Never {
         service.refreshProbe { service.syncProxy() }
         service.reapply()
         if Ctx.isRoot { service.noteSessionsWithoutApp() }
+        service.watchScreenAccount()
     }
     let timer = DispatchSource.makeTimerSource(queue: service.queue)
     timer.schedule(deadline: .now() + 15, repeating: 15)

@@ -208,7 +208,7 @@ final class ServiceLink: ObservableObject {
     // MARK: - États de démonstration (captures d'écran)
 
     func loadDemo(protection: ServiceProtection, parentMode: Bool = false, blocked: [String] = [], password: Bool = true,
-                  minimalUI: Bool = true, catalog: Catalog? = nil) {
+                  minimalUI: Bool = true, catalog: Catalog? = nil, unfiltered: [String] = []) {
         var status = YamoxyService.Status(version: "0.10.0", pid: 1, startedAt: Date(), updatedAt: Date(), port: 8128,
                                           privoxyListening: true, privoxyRestarts: 0, profileName: "Ce Mac", filteringEnabled: true,
                                           listsAppliedAt: Date(), takesOverSystemProxy: true, systemProxyOK: true, lastError: nil)
@@ -218,6 +218,7 @@ final class ServiceLink: ObservableObject {
         case .protectedByAccount: status.systemProxyOK = false; status.takesOverSystemProxy = false
         case .paused(let until): status.filteringEnabled = false; status.pausedUntil = until
         case .off: status.filteringEnabled = false
+        case .accountUnfiltered: status.screenAccountUnfiltered = true
         case .problem(.privoxyDown): status.privoxyListening = false
         case .problem(.proxyNotSet): status.systemProxyOK = false
         case .problem(.proxyNotApplied): status.systemProxyOK = false; status.proxyNotApplied = true
@@ -236,6 +237,7 @@ final class ServiceLink: ObservableObject {
         diskStatus = protection == .updating ? published : nil
         reply = ServiceReply(error: nil, hasPassword: password, canModify: parentMode, retryAfter: nil, profileName: "Ce Mac",
                              catalog: catalog ?? (parentMode ? .default : nil), status: status, blocks: nil, monitor: nil)
+        reply?.unfilteredAccounts = unfiltered
         message = nil
         demo = true
         active = minimalUI

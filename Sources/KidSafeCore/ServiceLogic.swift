@@ -20,6 +20,9 @@ public enum ServiceRequest: Codable, Sendable, Equatable {
     /// Dispenser (ou non) les comptes administrateur du mot de passe parent. Réservé aux administrateurs ;
     /// l'activer demande le mot de passe saisi à l'instant, comme pour le changer.
     case setAdminsUnlocked(Bool)
+    /// Filtrer (ou non) un compte macOS, désigné par son nom court, quand il est à l'écran. Réservé aux
+    /// administrateurs, avec le mot de passe parent s'il y en a un.
+    case setAccountFiltered(account: String, filtered: Bool)
     /// Télécharger et réappliquer les listes maintenant. Autorisé pour tout compte, au plus une fois par minute.
     case refreshLists
     /// Redémarrer Privoxy (coupe les connexions en cours).
@@ -88,6 +91,10 @@ public struct ServiceReply: Codable, Sendable, Equatable {
     public var recentBlock: BlockAlert?
     /// Les comptes administrateur sont dispensés du mot de passe parent (nil : service plus ancien).
     public var adminsUnlocked: Bool?
+    /// Le compte de cette connexion est-il filtré quand il est à l'écran ? (nil : service plus ancien)
+    public var accountFiltered: Bool?
+    /// Comptes que le parent a choisi de ne pas filtrer : pour un administrateur ou une connexion déverrouillée.
+    public var unfilteredAccounts: [String]?
 
     public init(error: ServiceError?, hasPassword: Bool, canModify: Bool, retryAfter: Date?, profileName: String,
                 catalog: Catalog?, status: YamoxyService.Status?, blocks: [BlockLog.Entry]? = nil, monitor: ServiceMonitor? = nil,
@@ -105,7 +112,9 @@ public struct ServiceReply: Codable, Sendable, Equatable {
 public struct ServiceClientInfo: Sendable, Equatable {
     public var uid: UInt32
     public var isAdmin: Bool
-    public init(uid: UInt32, isAdmin: Bool) { self.uid = uid; self.isAdmin = isAdmin }
+    /// Nom court du compte (nil s'il n'a pas pu être lu).
+    public var account: String?
+    public init(uid: UInt32, isAdmin: Bool, account: String? = nil) { self.uid = uid; self.isAdmin = isAdmin; self.account = account }
 }
 
 /// État propre à une connexion : son déverrouillage ne vaut pas pour les autres.
@@ -155,6 +164,8 @@ public struct ServiceLogic: Sendable {
         case reapply
         /// Mettre en place ou retirer le proxy du Mac.
         case proxy
+        /// Le choix « filtrer ce compte » a changé : revoir tout de suite le compte affiché à l'écran.
+        case screenAccount
         /// Télécharger et réappliquer les listes.
         case refreshLists
         case restartPrivoxy
@@ -196,6 +207,8 @@ public struct ServiceLogic: Sendable {
                              profileName: profile.name, catalog: allowed || client.isAdmin ? profile.catalog : nil, status: nil,
                              blocks: nil, monitor: nil)
         r.adminsUnlocked = store.adminsUnlocked
+        r.accountFiltered = store.isFiltered(account: client.account)
+        r.unfilteredAccounts = allowed || client.isAdmin ? store.unfilteredAccounts : nil
         return r
     }
 
@@ -245,6 +258,15 @@ public struct ServiceLogic: Sendable {
             store.parentPassword = PasswordHash.make(trimmed, iterations: hashIterations)
             session.lock.unlockByParent(at: now)   // celui qui vient de le choisir reste déverrouillé
             return done(nil, [.save])
+
+        case .setAccountFiltered(let account, let filtered):
+            guard client.isAdmin || client.uid == 0 else { return done(.adminOnly) }
+            guard canModify(client: client, session: session, at: now) else { return done(.locked) }
+            // Un nom court de compte macOS, rien d'autre.
+            guard !account.isEmpty, account.utf8.count <= 255, account.allSatisfy({ $0.isLetter || $0.isNumber || "._-".contains($0) })
+            else { return done(.invalid) }
+            guard store.setFiltered(filtered, account: account) else { return done() }
+            return done(nil, [.save, .screenAccount])
 
         case .setAdminsUnlocked(let on):
             guard client.isAdmin || client.uid == 0 else { return done(.adminOnly) }

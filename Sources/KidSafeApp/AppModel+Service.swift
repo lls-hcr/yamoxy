@@ -58,10 +58,11 @@ extension AppModel {
     }
 
     /// Captures (KIDSAFE_SHOTS_ALERTS) : interface complète branchée sur le service. `on` faux : retour à la 0.9.
-    func loadDemoService(_ on: Bool = true, protection: ServiceProtection = .protected, locked: Bool = false) {
+    func loadDemoService(_ on: Bool = true, protection: ServiceProtection = .protected, locked: Bool = false,
+                         unfiltered: [String] = []) {
         viaService = on
         guard on else { child.active = false; privoxyRunning = true; systemProxyOK = true; return }
-        child.loadDemo(protection: protection, parentMode: !locked, minimalUI: false, catalog: catalog)
+        child.loadDemo(protection: protection, parentMode: !locked, minimalUI: false, catalog: catalog, unfiltered: unfiltered)
         absorbService()
     }
 
@@ -95,6 +96,21 @@ extension AppModel {
                 NSSound.beep()
             }
         }
+    }
+
+    /// Le compte à l'écran n'est pas filtré : choix du parent (« Filtrer ce compte » décoché).
+    var accountUnfiltered: Bool { viaService && child.protection == .accountUnfiltered }
+
+    /// Comptes que le parent a choisi de ne pas filtrer (noms courts).
+    var unfilteredAccounts: Set<String> { Set(viaService ? child.reply?.unfilteredAccounts ?? [] : []) }
+
+    /// Case « Filtré » d'un compte, dans Réglages → Général. Le mot de passe parent est demandé s'il y en a un.
+    func setAccountFiltered(_ name: String, _ filtered: Bool) {
+        guard viaService, filtered == unfilteredAccounts.contains(name) else { return }
+        guard requireUnlock() else { objectWillChange.send(); return }
+        servicePush(.setAccountFiltered(account: name, filtered: filtered))
+        child.burst()
+        objectWillChange.send()
     }
 
     /// Les comptes administrateur du Mac sont dispensés du mot de passe parent (choix du parent, service seulement).

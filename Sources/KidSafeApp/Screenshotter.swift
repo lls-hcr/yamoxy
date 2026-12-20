@@ -101,6 +101,15 @@ struct Screenshotter {
             windowShot(tab: 4, "service-advanced", into: dir)
             windowShot(tab: 3, "service-protection", scrollTo: "protection", keepTop: 372, into: dir)
             windowShot(tab: 3, "service-password", scrollTo: "password", into: dir)
+            // 0.11 : le compte du parent n'est pas filtré (case « Filtré » décochée).
+            model.loadDemoService(unfiltered: ["camille"])
+            windowShot(tab: 3, "service-accounts", scrollTo: "protection", keepTop: 372, into: dir)
+            model.loadDemoService(protection: .accountUnfiltered)
+            shoot(AnyView(MenuShot()), "service-menu-unfiltered", width: 330, into: dir)
+            model.child.loadDemo(protection: .accountUnfiltered)
+            shoot(AnyView(MenuShot()), "child-unfiltered", width: 330, into: dir)
+            model.child.active = false
+            model.loadDemoService()
             model.loadDemoService(locked: true)
             shoot(AnyView(MenuShot()), "service-menu-locked", width: 330, into: dir)
             model.loadDemoService(protection: .problem(.proxyNotSet))

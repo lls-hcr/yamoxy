@@ -112,9 +112,10 @@ struct ChildHeader: View {
             HStack {
                 Image(nsImage: GeckoShape.symbol(size: 28))
                     .renderingMode(.template)
-                    .foregroundStyle(state.isProtected ? .green : .orange)
+                    .foregroundStyle(state.isProtected ? Color.green : state == .accountUnfiltered ? Color.secondary : Color.orange)
                 VStack(alignment: .leading) {
-                    Text(state.isProtected ? L("app.status.protected") : L("app.status.notProtected")).font(.headline)
+                    Text(state.isProtected ? L("app.status.protected")
+                         : state == .accountUnfiltered ? L("account.unfiltered.title") : L("app.status.notProtected")).font(.headline)
                     Text(child.filteredByAccount ? L("owner.managedBy", child.legacyName ?? "") : L("child.managed"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -140,6 +141,9 @@ struct ChildHeader: View {
                 }
             case .off:
                 Label(L("app.menu.paused"), systemImage: "pause.circle").font(.callout).foregroundStyle(.orange)
+            case .accountUnfiltered:
+                Label(L("account.unfiltered.child"), systemImage: "eye.slash")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             case .problem(.unreachable):
                 Problem(text: L("child.problem.unreachable"))
             case .problem(.privoxyDown):

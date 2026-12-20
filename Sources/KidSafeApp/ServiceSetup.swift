@@ -40,6 +40,8 @@ struct MacAccount: Equatable, Identifiable {
 /// Comptes de ce Mac et ce que chacun a de Yamoxy : dans la fenêtre d'installation et dans les Réglages.
 struct AccountsList: View {
     @EnvironmentObject var model: AppModel
+    /// Dans les Réglages, avec le service : une case « Filtré » par compte.
+    var editable = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -48,8 +50,16 @@ struct AccountsList: View {
                 HStack(spacing: 8) {
                     Image(systemName: account.isAdmin ? "person.badge.key" : "person").frame(width: 18)
                     Text(account.isCurrent ? L("setup.account.me", account.fullName) : account.fullName)
+                        .lineLimit(1).layoutPriority(1)
                     Spacer()
                     Text(L(account.isAdmin ? "setup.account.admin" : "setup.account.standard")).foregroundStyle(.secondary)
+                    if editable {
+                        Toggle(L("setup.account.filtered"),
+                               isOn: Binding(get: { !model.unfilteredAccounts.contains(account.name) },
+                                             set: { model.setAccountFiltered(account.name, $0) }))
+                            .toggleStyle(.checkbox)
+                            .help(L("setup.account.filtered.help"))
+                    }
                 }
             }
         }

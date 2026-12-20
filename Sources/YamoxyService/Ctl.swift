@@ -71,6 +71,9 @@ func runCtl() -> Never {
         case "password-remove": show(cmd, client.send(.setPassword(nil)))
         case "takeover": show(cmd, client.send(.setTakeover(arg == "on")))
         case "admins": show(cmd, client.send(.setAdminsUnlocked(arg == "unlocked")))
+        case "account":   // `account lou off` : ne plus filtrer ce compte ; `account lou on`
+            let words = arg.split(separator: " ").map(String.init)
+            if words.count == 2 { show(cmd, client.send(.setAccountFiltered(account: words[0], filtered: words[1] != "off"))) }
         case "logging":
             c.advanced.logBlocked = arg == "on"
             show(cmd, client.send(.setCatalog(c)))

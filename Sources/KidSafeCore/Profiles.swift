@@ -28,6 +28,25 @@ public struct ProfileStore: Codable, Sendable, Equatable {
     /// (les comptes standard le demandent toujours). Faux par défaut : sur un Mac à un seul compte, partagé
     /// avec l'enfant, le mot de passe ne protégerait plus rien.
     public var adminsUnlocked: Bool = false
+    /// Comptes macOS (nom court) que le parent a choisi de ne pas filtrer, triés. Vide par défaut : tous les
+    /// comptes sont filtrés. Le filtrage suit le compte affiché à l'écran (voir `isFiltered`).
+    public private(set) var unfilteredAccounts: [String] = []
+
+    /// Ce compte est-il filtré quand il est à l'écran ? Sans compte (fenêtre de connexion) : oui.
+    public func isFiltered(account: String?) -> Bool {
+        guard let account else { return true }
+        return !unfilteredAccounts.contains(account)
+    }
+
+    /// Renvoie vrai si le choix a changé.
+    @discardableResult
+    public mutating func setFiltered(_ filtered: Bool, account: String) -> Bool {
+        let had = unfilteredAccounts.contains(account)
+        guard had == filtered else { return false }
+        if filtered { unfilteredAccounts.removeAll { $0 == account } }
+        else { unfilteredAccounts = (unfilteredAccounts + [account]).sorted() }
+        return true
+    }
 
     public struct Profile: Codable, Sendable, Equatable, Identifiable {
         public var id: String
@@ -116,6 +135,7 @@ public struct ProfileStore: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case version, profiles, assignments, defaultProfileID, parentPassword, takesOverSystemProxy, adminsUnlocked
+        case unfilteredAccounts
     }
 
     public init(from decoder: Decoder) throws {
@@ -127,5 +147,6 @@ public struct ProfileStore: Codable, Sendable, Equatable {
                   takesOverSystemProxy: try c.decodeIfPresent(Bool.self, forKey: .takesOverSystemProxy) ?? false,
                   version: try c.decodeIfPresent(Int.self, forKey: .version) ?? 1)
         adminsUnlocked = try c.decodeIfPresent(Bool.self, forKey: .adminsUnlocked) ?? false
+        unfilteredAccounts = Array(Set(try c.decodeIfPresent([String].self, forKey: .unfilteredAccounts) ?? [])).sorted()
     }
 }

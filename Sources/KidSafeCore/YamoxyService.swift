@@ -29,6 +29,8 @@ public enum YamoxyService {
         public var filteringEnabled: Bool
         public var listsAppliedAt: Date?
         public var takesOverSystemProxy: Bool
+        /// Le compte affiché à l'écran n'est pas filtré, par choix du parent : Privoxy transmet tout (nil : non).
+        public var screenAccountUnfiltered: Bool?
         public var systemProxyOK: Bool
         public var lastError: String?
         /// Fin de la pause en cours (filtrage désactivé pour une durée) ; nil hors pause.

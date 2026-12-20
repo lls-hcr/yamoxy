@@ -49,6 +49,8 @@ public enum ServiceProtection: Equatable, Sendable {
     case paused(until: Date)
     /// Filtrage désactivé sans date de reprise.
     case off
+    /// Le compte affiché à l'écran n'est pas filtré : c'est le choix du parent (« Filtrer ce compte » décoché).
+    case accountUnfiltered
     case problem(Problem)
 
     public enum Problem: Equatable, Sendable {
@@ -88,7 +90,11 @@ public enum ServiceProtection: Equatable, Sendable {
 
     public static func evaluate(_ reply: ServiceReply?, reachable: Bool, at now: Date = Date()) -> ServiceProtection {
         guard reachable, let status = reply?.status else { return .problem(.unreachable) }
-        return evaluate(status: status, at: now)
+        let state = evaluate(status: status, at: now)
+        // Le compte de cette connexion n'est pas filtré : ce que son app affiche ne doit pas dire « actif », même
+        // si l'état publié date d'avant son arrivée à l'écran.
+        if state == .protected, reply?.accountFiltered == false { return .accountUnfiltered }
+        return state
     }
 
     public static func evaluate(status: YamoxyService.Status, at now: Date = Date()) -> ServiceProtection {
@@ -98,6 +104,7 @@ public enum ServiceProtection: Equatable, Sendable {
             if let until = status.pausedUntil, until > now { return .paused(until: until) }
             return .off
         }
+        if status.screenAccountUnfiltered == true { return .accountUnfiltered }
         return .protected
     }
 }

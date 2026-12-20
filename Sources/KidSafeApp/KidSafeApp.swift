@@ -410,9 +410,10 @@ struct StatusHeader: View {
             HStack {
                 Image(nsImage: GeckoShape.symbol(size: 28))
                     .renderingMode(.template)
-                    .foregroundStyle(model.isProtected ? .green : .orange)
+                    .foregroundStyle(model.isProtected ? Color.green : model.accountUnfiltered ? Color.secondary : Color.orange)
                 VStack(alignment: .leading) {
-                    Text(model.isProtected ? L("app.status.protected") : L("app.status.notProtected")).font(.headline)
+                    Text(model.isProtected ? L("app.status.protected")
+                         : model.accountUnfiltered ? L("account.unfiltered.title") : L("app.status.notProtected")).font(.headline)
                     if let date = model.status.lastApplied {
                         Text(L("app.status.lastUpdate", formatDate(date, date: .abbreviated, time: .shortened)))
                             .font(.caption).foregroundStyle(.secondary)
@@ -427,6 +428,10 @@ struct StatusHeader: View {
             } else if model.viaService, model.child.protection == .updating {
                 // Mise à jour : l'ancien service tourne encore quelques secondes, et il filtre.
                 Label(L("service.updating"), systemImage: "arrow.triangle.2.circlepath")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if model.accountUnfiltered {
+                // Choix du parent : ce compte n'est pas filtré quand il est à l'écran.
+                Label(L("account.unfiltered.detail"), systemImage: "eye.slash")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else if model.viaService, !model.child.reachable {
                 // Service désactivé dans Réglages Système, ou arrêté : ce Mac n'est pas filtré.
