@@ -300,6 +300,18 @@ struct Screenshotter {
         var summary = Monitor.summarize(entries, index: nil, now: now)
         summary.perCategory = [(L("category.adult"), 139), ("TikTok", 129), ("YouTube", 101), (L("action.reason.custom").prefix(1).uppercased() + L("action.reason.custom").dropFirst(), 47)]
         let html = Dashboard.html(.init(counters: model.monitorCounters, domainsOnLists: 413_289, summary: summary, logEnabled: true, version: model.appVersion))
+        snapshot(html, "dashboard", into: dir)
+        guard ProcessInfo.processInfo.environment["KIDSAFE_SHOTS_ALERTS"] != nil else { return }
+        // 0.11 : la même page avec le choix du compte, celui de Lou affiché.
+        let mine = Monitor.summarize(entries.filter { $0.host.contains("ads") || $0.host.contains("casino") }, index: nil, now: now)
+        var lou = Monitor.summarize(entries.filter { !$0.host.contains("ads") && !$0.host.contains("casino") }, index: nil, now: now)
+        lou.perCategory = [(L("category.adult"), 21), ("TikTok", 129), ("YouTube", 101)]
+        let scoped = Dashboard.html(.init(counters: model.monitorCounters, domainsOnLists: 413_289, summary: summary, logEnabled: true,
+                                          version: model.appVersion, accounts: [("Camille Martin", mine), ("Lou", lou)]))
+        snapshot(scoped, "dashboard-accounts", click: "document.querySelectorAll('.sc')[2].click()", into: dir)
+    }
+
+    private func snapshot(_ html: String, _ name: String, click: String? = nil, into dir: URL) {
         let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 900))
         web.appearance = NSAppearance(named: .aqua)
         let w = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 1000, height: 900), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -309,10 +321,14 @@ struct Screenshotter {
         let end = Date().addingTimeInterval(5)
         while web.isLoading && Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
         RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        if let click {
+            web.evaluateJavaScript(click, completionHandler: nil)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
         var done = false
         web.takeSnapshot(with: nil) { image, _ in
             if let image, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
-                try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("dashboard.png"))
+                try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(name).png"))
             }
             done = true
         }

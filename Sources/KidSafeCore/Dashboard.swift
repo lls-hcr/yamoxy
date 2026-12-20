@@ -12,10 +12,12 @@ public enum Dashboard {
         /// Événements de KidSafe, du plus récent au plus ancien.
         public var events: [EventLog.Event]
         public var generatedAt = Date()
+        /// Blocages de chaque compte (nom affiché), en plus de ceux de tout le Mac (`summary`). Vide : pas de choix.
+        public var accounts: [(name: String, summary: Monitor.Summary)]
         public init(counters: Monitor.Counters?, domainsOnLists: Int, summary: Monitor.Summary, logEnabled: Bool, version: String,
-                    events: [EventLog.Event] = []) {
+                    events: [EventLog.Event] = [], accounts: [(name: String, summary: Monitor.Summary)] = []) {
             self.counters = counters; self.domainsOnLists = domainsOnLists; self.summary = summary
-            self.logEnabled = logEnabled; self.version = version; self.events = events
+            self.logEnabled = logEnabled; self.version = version; self.events = events; self.accounts = accounts
         }
     }
 
@@ -36,8 +38,24 @@ public enum Dashboard {
         tiles += tile(L("mon.logged7"), d.logEnabled ? formatCount(logged) : "—", L("mon.logged7.sub"), "")
 
         let s = d.summary
-        let hourBars = s.perHour.map { (label: time($0.hour, .dateTime.hour()), value: $0.count) }
-        let dayBars = s.perDay.map { (label: time($0.day, .dateTime.weekday(.abbreviated).day()), value: $0.count) }
+        /// Graphiques et tableaux tirés du journal, pour tout le Mac ou pour un compte.
+        func charts(_ s: Monitor.Summary) -> String {
+            let hourBars = s.perHour.map { (label: time($0.hour, .dateTime.hour()), value: $0.count) }
+            let dayBars = s.perDay.map { (label: time($0.day, .dateTime.weekday(.abbreviated).day()), value: $0.count) }
+            return """
+            <div class="grid2">
+              <section><h2>\(esc(L("mon.perHour")))</h2>\(bars(hourBars, every: 3))</section>
+              <section><h2>\(esc(L("mon.perDay")))</h2>\(bars(dayBars, every: 1))</section>
+            </div>
+            <div class="grid2">
+              <section><h2>\(esc(L("mon.top")))</h2>\(table(s.topDomains.map { ($0.host, $0.count) }, emptyText: L("mon.none")))</section>
+              <section><h2>\(esc(L("mon.perCategory")))</h2>\(hbars(s.perCategory, emptyText: L("mon.none")))</section>
+            </div>
+            """
+        }
+        func latest(_ s: Monitor.Summary) -> String {
+            "<section><h2>\(esc(L("mon.recent")))</h2>\(recent(s.recent, time: { time($0, .dateTime.day().month(.abbreviated).hour().minute().second()) }))</section>"
+        }
 
         let stamp = time(d.generatedAt, .dateTime.day().month(.abbreviated).hour().minute())
         // Bouton « Actualiser » : demande à Yamoxy de réécrire ce fichier (lien yamoxy://), puis recharge la page.
@@ -50,19 +68,38 @@ public enum Dashboard {
         if !d.logEnabled {
             body += "<p class=\"note\">\(esc(L("mon.logOff")))</p>"
         }
-        body += """
-        <div class="grid2">
-          <section><h2>\(esc(L("mon.perHour")))</h2>\(bars(hourBars, every: 3))</section>
-          <section><h2>\(esc(L("mon.perDay")))</h2>\(bars(dayBars, every: 1))</section>
-        </div>
-        <div class="grid2">
-          <section><h2>\(esc(L("mon.top")))</h2>\(table(s.topDomains.map { ($0.host, $0.count) }, emptyText: L("mon.none")))</section>
-          <section><h2>\(esc(L("mon.perCategory")))</h2>\(hbars(s.perCategory, emptyText: L("mon.none")))</section>
-        </div>
-        <p class="src">\(esc(L("mon.fromLog")))</p>
-        <section><h2>\(esc(L("mon.events")))</h2>\(events(d.events, locale: loc))</section>
-        <section><h2>\(esc(L("mon.recent")))</h2>\(recent(s.recent, time: { time($0, .dateTime.day().month(.abbreviated).hour().minute().second()) }))</section>
-        """
+        if d.accounts.isEmpty {
+            body += """
+            \(charts(s))
+            <p class="src">\(esc(L("mon.fromLog")))</p>
+            <section><h2>\(esc(L("mon.events")))</h2>\(events(d.events, locale: loc))</section>
+            \(latest(s))
+            """
+        } else {
+            // Un choix « Tous les comptes / chaque compte » ; le compte choisi reste affiché après « Actualiser ».
+            let scopes = [(name: L("mon.scope.all"), summary: s, note: "")] + d.accounts.map {
+                (name: $0.name, summary: $0.summary,
+                 note: L("mon.scope.note", $0.name, formatCount($0.summary.perDay.map(\.count).reduce(0, +))))
+            }
+            body += "<div class=\"scopes\"><span class=\"scl\">\(esc(L("mon.scope.label")))</span>"
+            for (i, scope) in scopes.enumerated() {
+                body += "<a class=\"sc\(i == 0 ? " on" : "")\" href=\"#s\(i)\">\(esc(scope.name))</a>"
+            }
+            body += "</div>"
+            for (i, scope) in scopes.enumerated() {
+                body += "<div class=\"scope\" id=\"s\(i)\"\(i == 0 ? "" : " hidden")>"
+                if !scope.note.isEmpty { body += "<p class=\"note\">\(esc(scope.note))</p>" }
+                body += charts(scope.summary) + latest(scope.summary) + "</div>"
+            }
+            body += """
+            <p class="src">\(esc(L("mon.fromLog")))</p>
+            <section><h2>\(esc(L("mon.events")))</h2>\(events(d.events, locale: loc))</section>
+            <script>(function(){var t=document.querySelectorAll('.sc'),p=document.querySelectorAll('.scope');
+            function show(i){p.forEach(function(e,k){e.hidden=k!==i});t.forEach(function(e,k){e.classList.toggle('on',k===i)})}
+            var m=/^#s(\\d+)$/.exec(location.hash);if(m&&+m[1]<p.length)show(+m[1]);
+            t.forEach(function(e,k){e.addEventListener('click',function(v){v.preventDefault();history.replaceState(null,'','#s'+k);show(k)})})})();</script>
+            """
+        }
 
         return """
         <!doctype html><html lang="\(lang)"><head><meta charset="utf-8">

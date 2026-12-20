@@ -15,6 +15,8 @@ public enum YamoxyService {
     }
     public static func profilesFile(in dir: URL = supportDir) -> URL { dir.appendingPathComponent("profiles.json") }
     public static func statusFile(in dir: URL = supportDir) -> URL { dir.appendingPathComponent("service-status.json") }
+    /// Suite des comptes passés à l'écran (voir `ScreenTimeline`) : lisible par root seulement.
+    public static func timelineFile(in dir: URL = supportDir) -> URL { dir.appendingPathComponent("screen-timeline.json") }
 
     /// État publié par le service, lisible par tous les comptes (il ne contient aucun secret).
     public struct Status: Codable, Sendable, Equatable {

@@ -123,6 +123,8 @@ final class Service: @unchecked Sendable {
     var store: ProfileStore { logic.store }
     /// Compte à l'écran au dernier relevé (voir `syncScreenAccount`).
     var screenName: String?
+    /// Qui était à l'écran, et quand : pour rattacher les blocages du journal à un compte (page du moniteur).
+    var timeline = ScreenTimeline.load(from: YamoxyService.timelineFile(in: Ctx.dir))
     /// Prochain essai de téléchargement d'une liste manquante pour le compte à l'écran.
     var missingRetryAt: Date?
     /// Réglages appliqués : ceux du compte à l'écran (les siens s'il en a, sinon ceux du Mac).
@@ -297,6 +299,12 @@ final class Service: @unchecked Sendable {
         return name
     }
 
+    /// Note le compte à l'écran dans la suite des changements ; n'écrit le fichier que s'il a changé.
+    func noteScreen(_ account: String?) {
+        guard !idle, timeline.record(account, at: Date()) else { return }
+        try? timeline.save(to: YamoxyService.timelineFile(in: Ctx.dir))
+    }
+
     /// Le filtrage suit le compte affiché à l'écran : si le parent a décoché « Filtrer ce compte » pour lui,
     /// Privoxy passe en simple relais (`toggle 0`, même adresse, listes gardées) ; sinon il filtre. Seule la
     /// config change : rien n'est téléchargé, aucune connexion n'est coupée. Sans effet si rien n'a changé.
@@ -305,6 +313,7 @@ final class Service: @unchecked Sendable {
         let account = screenAccount()
         let arrived = account != screenName
         screenName = account
+        noteScreen(account)
         let unfiltered = !store.isFiltered(account: account)
         let report: PrivoxyInstaller.SwitchReport
         do { report = try installer.switchRules(to: catalog, relay: unfiltered) } catch {
@@ -386,6 +395,7 @@ final class Service: @unchecked Sendable {
     func reapply() {
         guard !idle, let installer else { return }
         screenName = screenAccount()
+        noteScreen(screenName)
         let catalog = self.catalog
         // Les listes des autres comptes sont téléchargées aussi : changer de compte à l'écran ne télécharge rien.
         let others = store.allCatalogs
@@ -738,6 +748,11 @@ final class Service: @unchecked Sendable {
                     }
                 case .clearLog:
                     if let logFile { BlockLog.clear(logFile); secureLog(logFile.deletingLastPathComponent().deletingLastPathComponent()) }
+                    // Le journal repart de zéro : l'historique des comptes à l'écran aussi.
+                    timeline.reset(to: screenName, at: Date())
+                    try? timeline.save(to: YamoxyService.timelineFile(in: Ctx.dir))
+                case .attachActivity:
+                    reply.activity = ServiceActivity.make(entries: logFile.map(BlockLog.all) ?? [], timeline: timeline)
                 case .attachLog(let limit):
                     reply.blocks = logFile.map { BlockLog.recent($0, limit: limit) } ?? []
                 case .attachMonitor:
@@ -771,6 +786,7 @@ final class Service: @unchecked Sendable {
         case .refreshLists: return "refreshLists"
         case .restartPrivoxy: return "restartPrivoxy"
         case .setFirefoxLock(let on): return "setFirefoxLock(\(on))"
+        case .activity: return "activity"
         case .blockLog: return "blockLog"
         case .clearBlockLog: return "clearBlockLog"
         case .monitor: return "monitor"
@@ -907,6 +923,10 @@ final class Service: @unchecked Sendable {
                     let a = BlockAlert.visible(recentBlock, to: getuid(), consoleUID: Self.consoleUID(), now: Date())
                     log("Test : dernier blocage à montrer : \(a.map { "\($0.site) (\($0.reason))" } ?? "aucun")")
                 case "relaunch": log("Test : fin du service, Privoxy reste en marche"); exit(0)
+                case "activity":   // blocages comptés par compte, dans le journal du service
+                    let a = ServiceActivity.make(entries: logFile.map(BlockLog.all) ?? [], timeline: timeline)
+                    let parts = a.accounts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.total)" }
+                    log("Test : blocages : tout \(a.all.total) ; " + (parts.isEmpty ? "aucun compte" : parts.joined(separator: " ; ")))
                 case "screen":   // compte à l'écran imposé : `screen lou`, `screen -` (fenêtre de connexion)
                     hasScreenOverride = true
                     screenOverride = arg == "-" || arg.isEmpty ? nil : arg

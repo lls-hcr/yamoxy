@@ -3054,3 +3054,118 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(PrivoxyActions.rules(in: first) != PrivoxyActions.rules(in: other))
     }
 }
+
+/// 0.11 : blocages rattachés au compte qui était à l'écran, pour la page du moniteur.
+@Suite struct AccountActivityTests {
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    private func at(_ minutes: Double) -> Date { t0.addingTimeInterval(minutes * 60) }
+    private func block(_ host: String, _ minutes: Double) -> BlockLog.Entry { .init(date: at(minutes), target: host, host: host) }
+
+    @Test func theTimelineRemembersWhoWasOnScreen() {
+        var t = ScreenTimeline()
+        #expect(t.account(at: t0) == nil && t.accounts.isEmpty)
+        let first = t.record("camille", at: at(0))
+        let same = t.record("camille", at: at(5))          // toujours le même compte : rien de plus
+        let second = t.record("lou", at: at(10))
+        let login = t.record(nil, at: at(20))              // fenêtre d'ouverture de session
+        let third = t.record("camille", at: at(30))
+        #expect(first && !same && second && login && third && t.changes.count == 4)
+        #expect(t.account(at: at(-1)) == nil)              // avant le premier relevé : inconnu
+        #expect(t.account(at: at(0)) == "camille" && t.account(at: at(9.9)) == "camille")
+        #expect(t.account(at: at(10)) == "lou" && t.account(at: at(19)) == "lou")
+        #expect(t.account(at: at(25)) == nil)
+        #expect(t.account(at: at(999)) == "camille")
+        #expect(t.accounts == ["camille", "lou"])
+        t.reset(to: "lou", at: at(40))
+        #expect(t.changes.count == 1 && t.account(at: at(35)) == nil && t.account(at: at(41)) == "lou")
+    }
+
+    @Test func theTimelineIsCappedSavedAndPrivate() throws {
+        var t = ScreenTimeline()
+        for i in 0..<(ScreenTimeline.maxChanges + 10) { t.record(i % 2 == 0 ? "a" : "b", at: at(Double(i))) }
+        #expect(t.changes.count == ScreenTimeline.maxChanges && t.changes.first?.date == at(10))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("yamoxy-suite-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var small = ScreenTimeline()
+        small.record("lou", at: at(1)); small.record(nil, at: at(2))
+        try small.save(to: url)
+        #expect(ScreenTimeline.load(from: url) == small)
+        #expect(try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int == 0o600)
+        // Fichier absent ou illisible : une suite vide, sans erreur.
+        #expect(ScreenTimeline.load(from: url.appendingPathExtension("absent")) == ScreenTimeline())
+    }
+
+    @Test func blocksGoToTheAccountThatWasOnScreen() {
+        var t = ScreenTimeline()
+        t.record("camille", at: at(0)); t.record("lou", at: at(10)); t.record(nil, at: at(20)); t.record("sacha", at: at(30))
+        let entries = [block("avant.test", -5), block("pub.test", 1), block("jeu.test", 11), block("jeu.test", 12),
+                       block("video.test", 15), block("connexion.test", 25)]
+        let a = ServiceActivity.make(entries: entries, timeline: t, now: at(40))
+        #expect(a.all.total == 6)
+        #expect(a.accounts["camille"]?.total == 1 && a.accounts["camille"]?.hosts == ["pub.test": 1])
+        #expect(a.accounts["lou"]?.total == 3 && a.accounts["lou"]?.hosts == ["jeu.test": 2, "video.test": 1])
+        // Un compte passé à l'écran sans aucun blocage est présent, à zéro.
+        #expect(a.accounts["sacha"]?.total == 0 && a.accounts.count == 3)
+        // Avant le premier relevé, ou à la fenêtre d'ouverture de session : comptés pour le Mac seulement.
+        #expect(a.accounts.values.map(\.total).reduce(0, +) == 4)
+        #expect(a.accounts["lou"]?.recent.first?.host == "video.test")
+        // Aller-retour par le fil (JSON), comme entre le service et l'app.
+        let back = try? JSONDecoder().decode(ServiceActivity.self, from: JSONEncoder().encode(a))
+        #expect(back == a)
+    }
+
+    @Test func countedBlocksGiveTheSamePageAsTheLog() {
+        let entries = [block("a.test", -1), block("a.test", -2), block("b.test", -120), block("vieux.test", -9 * 1440)]
+        let direct = Monitor.summarize(entries, index: nil, now: t0)
+        let counted = Monitor.summary(from: Monitor.activity(entries, now: t0), index: nil)
+        #expect(counted.total == 4 && counted.total == direct.total)
+        #expect(counted.perHour.map(\.count) == direct.perHour.map(\.count) && counted.perHour.map(\.hour) == direct.perHour.map(\.hour))
+        #expect(counted.perDay.map(\.count).reduce(0, +) == 3)
+        #expect(counted.topDomains.first?.host == "a.test" && counted.topDomains.first?.count == 2)
+        #expect(counted.recent.first?.host == "a.test")
+
+        // Beaucoup d'hôtes différents : les plus rares sont comptés ensemble, le total reste juste.
+        var many = (0..<(BlockActivity.maxHosts + 50)).map { block("h\($0).test", -1) }
+        many += [block("souvent.test", -1), block("souvent.test", -2)]
+        let big = Monitor.activity(many, now: t0)
+        #expect(big.hosts.count == BlockActivity.maxHosts && big.hosts["souvent.test"] == 2 && big.otherHits == 51)
+        #expect(big.hosts.values.reduce(0, +) + big.otherHits == big.total)
+        #expect(Monitor.summary(from: big, index: nil).perCategory.map(\.count).reduce(0, +) == big.total)
+    }
+
+    @Test func onlyTheParentReadsTheActivityOfAllAccounts() {
+        var store = ProfileStore.fresh(catalog: .default, name: "Ce Mac")
+        store.parentPassword = PasswordHash.make("secret", iterations: 1000)
+        var l = ServiceLogic(store: store)
+        let parent = ServiceClientInfo(uid: 501, isAdmin: true, account: "camille")
+        let kid = ServiceClientInfo(uid: 502, isAdmin: false, account: "lou")
+        var a = ServiceSession(), c = ServiceSession()
+        #expect(l.handle(.activity, client: kid, session: &c, at: t0).reply.error == .locked)
+        #expect(l.handle(.activity, client: parent, session: &a, at: t0).reply.error == .locked)
+        _ = l.handle(.unlock(password: "secret"), client: parent, session: &a, at: t0)
+        let ok = l.handle(.activity, client: parent, session: &a, at: t0)
+        #expect(ok.reply.error == nil && ok.effects == [.attachActivity])
+        // Sans mot de passe parent : un administrateur seulement.
+        var open = ServiceLogic(store: .fresh(catalog: .default, name: "Ce Mac"))
+        var s = ServiceSession()
+        #expect(open.handle(.activity, client: kid, session: &s, at: t0).reply.error == .adminOnly)
+        #expect(open.handle(.activity, client: parent, session: &s, at: t0).effects == [.attachActivity])
+    }
+
+    @Test func theMonitorPageOffersEachAccount() {
+        let all = Monitor.summarize([block("a.test", -1), block("jeu.test", -2), block("jeu.test", -3)], index: nil, now: t0)
+        let lou = Monitor.summarize([block("jeu.test", -2), block("jeu.test", -3)], index: nil, now: t0)
+        let none = Monitor.summarize([], index: nil, now: t0)
+        func page(_ accounts: [(name: String, summary: Monitor.Summary)]) -> String {
+            Dashboard.html(.init(counters: nil, domainsOnLists: 10, summary: all, logEnabled: true, version: "0.11.0", accounts: accounts))
+        }
+        let plain = page([])
+        #expect(!plain.contains("class=\"scopes\"") && !plain.contains("<script>") && plain.contains("a.test"))
+        let scoped = page([("Lou <3", lou), ("Sacha", none)])
+        #expect(scoped.contains("class=\"scopes\"") && scoped.contains("Tous les comptes"))
+        #expect(scoped.contains("href=\"#s1\">Lou &lt;3</a>") && scoped.contains("href=\"#s2\">Sacha</a>"))   // nom échappé
+        #expect(scoped.contains("id=\"s0\">") && scoped.contains("id=\"s1\" hidden>") && scoped.contains("id=\"s2\" hidden>"))
+        #expect(scoped.contains("pendant que Lou &lt;3 était à l'écran : 2 sur 7 jours"))
+        #expect(!scoped.contains("http://") && !scoped.contains("https://"))   // page autonome, aucun appel externe
+    }
+}

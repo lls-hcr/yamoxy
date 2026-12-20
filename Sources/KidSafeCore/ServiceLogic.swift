@@ -36,6 +36,9 @@ public enum ServiceRequest: Codable, Sendable, Equatable {
     /// Dernières requêtes bloquées (les plus récentes d'abord). Réservé au parent : c'est l'historique de tous les comptes.
     case blockLog(limit: Int)
     case clearBlockLog
+    /// Blocages comptés pour la page du moniteur : tout le Mac, et chaque compte passé à l'écran. Réservé au
+    /// parent, comme le journal : c'est l'activité de tous les comptes.
+    case activity
     /// Compteurs de Privoxy et état des listes.
     case monitor
     /// Le dernier site bloqué, pour la fenêtre « site bloqué ». Autorisé pour tout compte, mais le service ne
@@ -91,6 +94,8 @@ public struct ServiceReply: Codable, Sendable, Equatable {
     public var blocks: [BlockLog.Entry]?
     /// Réponse à `monitor` (remplie par le service).
     public var monitor: ServiceMonitor?
+    /// Réponse à `activity` (remplie par le service).
+    public var activity: ServiceActivity?
     /// Réponse à `recentBlock` (remplie par le service) : nil s'il n'y a rien à montrer à ce compte.
     public var recentBlock: BlockAlert?
     /// Les comptes administrateur sont dispensés du mot de passe parent (nil : service plus ancien).
@@ -179,6 +184,8 @@ public struct ServiceLogic: Sendable {
         /// Poser (vrai) ou retirer (faux) la règle de Firefox.
         case firefox(Bool)
         case clearLog
+        /// Joindre à la réponse les blocages comptés par compte.
+        case attachActivity
         /// Joindre à la réponse les dernières requêtes bloquées.
         case attachLog(limit: Int)
         /// Joindre à la réponse les chiffres du moniteur.
@@ -333,6 +340,10 @@ public struct ServiceLogic: Sendable {
         case .clearBlockLog:
             guard canModify(client: client, session: session, at: now) else { return done(denial(client)) }
             return done(nil, [.clearLog])
+
+        case .activity:
+            guard canModify(client: client, session: session, at: now) else { return done(denial(client)) }
+            return done(nil, [.attachActivity])
 
         case .recentBlock:
             // Pas d'historique : un seul site, tout récent, et pour le compte à l'écran (décidé par le service).

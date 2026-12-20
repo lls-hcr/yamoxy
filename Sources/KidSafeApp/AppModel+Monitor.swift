@@ -48,6 +48,13 @@ extension AppModel {
     /// le fichier est réécrit sur place et la page se recharge elle-même.
     func openDashboard(open: Bool = true) {
         guard !monitorBusy, let e = endpoint else { return }
+        // Avec le service, le journal est tenu par lui : il envoie les blocages comptés, pour tout le Mac et par
+        // compte. C'est l'activité de tous les comptes : le mot de passe parent est demandé s'il y en a un.
+        var activity: ServiceActivity?
+        if viaService, catalog.recordsBlocks, child.reply?.canModify == true || requireUnlock() {
+            activity = child.call(.activity, timeout: 15)?.activity
+        }
+        let names = macAccounts.map { (short: $0.name, full: $0.fullName) }
         monitorBusy = true
         let file = blockLogFile, dir = confDir, domains = domainsOnListsNow, logOn = catalog.recordsBlocks
         let out = engine.paths.supportDir.appendingPathComponent("dashboard.html"), version = appVersion
@@ -56,9 +63,17 @@ extension AppModel {
             let counters = await Monitor.counters(host: e.host, port: e.port)
             let entries = file.map(BlockLog.all) ?? []
             let index = dir.map { Monitor.CategoryIndex(confDir: $0) }
-            let html = Dashboard.html(.init(counters: counters, domainsOnLists: domains,
-                                            summary: Monitor.summarize(entries, index: index),
-                                            logEnabled: logOn, version: version, events: events))
+            var summary = Monitor.summarize(entries, index: index)
+            var accounts: [(name: String, summary: Monitor.Summary)] = []
+            if let activity {
+                summary = Monitor.summary(from: activity.all, index: index)
+                // Les comptes du Mac dans l'ordre des Réglages, puis ceux qui n'existent plus.
+                let known = names.filter { activity.accounts[$0.short] != nil }
+                let gone = activity.accounts.keys.filter { key in !names.contains { $0.short == key } }.sorted().map { (short: $0, full: $0) }
+                accounts = (known + gone).map { ($0.full, Monitor.summary(from: activity.accounts[$0.short]!, index: index)) }
+            }
+            let html = Dashboard.html(.init(counters: counters, domainsOnLists: domains, summary: summary,
+                                            logEnabled: logOn, version: version, events: events, accounts: accounts))
             let ok = (try? html.write(to: out, atomically: true, encoding: .utf8)) != nil
             await MainActor.run {
                 self.monitorBusy = false

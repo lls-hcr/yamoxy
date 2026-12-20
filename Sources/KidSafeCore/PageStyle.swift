@@ -54,6 +54,9 @@ public enum PageStyle {
     .btn{display:inline-block;background:var(--accent);color:#fff;text-decoration:none;font-weight:600;font-size:13px;
       border-radius:8px;padding:6px 12px}.btn:hover{filter:brightness(1.08)}
     .src{color:var(--muted);font-size:12px;margin:-6px 4px 16px;text-align:right}
+    .scopes{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 16px}.scl{color:var(--muted);font-size:13px;font-weight:600;margin-right:2px}
+    .sc{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:5px 14px;font-size:13px;font-weight:600;
+      color:inherit;text-decoration:none;background:var(--card)}.sc.on{background:var(--accent);border-color:var(--accent);color:#fff}
     .note{color:var(--muted);background:var(--soft);border-radius:10px;padding:10px 14px;margin:0 0 16px}
     footer{max-width:1180px;margin:0 auto;color:var(--muted);font-size:12px;padding:4px 20px 28px;text-align:center}
     /* Guide d'utilisation */

@@ -155,26 +155,7 @@ public enum Monitor {
 
     public static func summarize(_ entries: [BlockLog.Entry], index: CategoryIndex?, now: Date = Date(),
                                  calendar: Calendar = .current) -> Summary {
-        let hourStart = calendar.dateInterval(of: .hour, for: now)!.start
-        let dayStart = calendar.startOfDay(for: now)
-        var hours = [Int](repeating: 0, count: 24), days = [Int](repeating: 0, count: 7)
-        var byHost: [String: Int] = [:], byCat: [String: Int] = [:]
-        for e in entries {
-            let h = Int(floor(hourStart.timeIntervalSince(calendar.dateInterval(of: .hour, for: e.date)!.start) / 3600))
-            if (0..<24).contains(h) { hours[23 - h] += 1 }
-            if let d = calendar.dateComponents([.day], from: calendar.startOfDay(for: e.date), to: dayStart).day, (0..<7).contains(d) {
-                days[6 - d] += 1
-            }
-            byHost[e.host, default: 0] += 1
-            byCat[index?.category(of: e.host) ?? L("mon.cat.other"), default: 0] += 1
-        }
-        return Summary(
-            total: entries.count,
-            perHour: (0..<24).map { (calendar.date(byAdding: .hour, value: $0 - 23, to: hourStart)!, hours[$0]) },
-            perDay: (0..<7).map { (calendar.date(byAdding: .day, value: $0 - 6, to: dayStart)!, days[$0]) },
-            topDomains: byHost.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(15).map { ($0.key, $0.value) },
-            perCategory: byCat.sorted { $0.value > $1.value }.map { ($0.key, $0.value) },
-            recent: Array(entries.sorted { $0.date > $1.date }.prefix(30)))
+        summary(from: activity(entries, now: now, calendar: calendar), index: index, calendar: calendar)
     }
 }
 
