@@ -95,6 +95,61 @@ public struct ProfileStore: Codable, Sendable, Equatable {
         return profile(id: defaultProfileID) ?? profiles[0]
     }
 
+    // MARK: Réglages propres à un compte (0.11)
+
+    /// Identifiant du profil d'un compte qui a ses propres réglages.
+    public static func accountProfileID(_ account: String) -> String { "compte:" + account }
+
+    /// Réglages du Mac : ceux de tous les comptes qui n'ont pas les leurs.
+    public var macCatalog: Catalog { profile(forAccount: nil).catalog }
+
+    /// Ce compte a-t-il ses propres listes, domaines et horaires ?
+    public func hasOwnRules(account: String?) -> Bool {
+        guard let account, let id = assignments[account], id != profile(forAccount: nil).id else { return false }
+        return profile(id: id) != nil
+    }
+
+    /// Comptes qui ont leurs propres réglages, triés.
+    public var accountsWithOwnRules: [String] { assignments.keys.filter { hasOwnRules(account: $0) }.sorted() }
+
+    /// Réglages qui s'appliquent quand ce compte est à l'écran : ceux du Mac, avec les listes, domaines et
+    /// horaires du compte s'il a les siens (voir `Catalog.withRules`). nil : fenêtre d'ouverture de session.
+    public func catalog(forAccount account: String?) -> Catalog {
+        guard hasOwnRules(account: account), let account, let own = assignments[account].flatMap(profile(id:)) else { return macCatalog }
+        return macCatalog.withRules(of: own.catalog)
+    }
+
+    /// Les réglages du Mac et ceux de chaque compte qui a les siens : tout ce dont les listes doivent être téléchargées.
+    public var allCatalogs: [Catalog] { [macCatalog] + accountsWithOwnRules.map { catalog(forAccount: $0) } }
+
+    /// Donne à un compte ses propres réglages (copie de ceux du Mac), ou les lui retire. Vrai si quelque chose a changé.
+    @discardableResult
+    public mutating func setOwnRules(_ on: Bool, account: String) -> Bool {
+        guard on != hasOwnRules(account: account) else { return false }
+        let id = Self.accountProfileID(account)
+        profiles.removeAll { $0.id == id }
+        if on {
+            profiles.append(Profile(id: id, name: account, catalog: macCatalog))
+            assignments[account] = id
+        } else {
+            assignments[account] = nil
+        }
+        return true
+    }
+
+    /// Enregistre des réglages modifiés depuis ce compte (ou pour lui). S'il a ses propres réglages, ses listes,
+    /// domaines et horaires vont dans son profil et le reste (pause, options) dans les réglages du Mac ; sinon
+    /// tout va dans les réglages du Mac.
+    @discardableResult
+    public mutating func setCatalog(_ catalog: Catalog, forAccount account: String?) -> Bool {
+        let macID = profile(forAccount: nil).id
+        guard hasOwnRules(account: account), let account, let id = assignments[account] else {
+            return update(profileID: macID) { $0 = catalog }
+        }
+        let mac = macCatalog
+        return update(profileID: id) { $0 = catalog } && update(profileID: macID) { $0 = catalog.withRules(of: mac) }
+    }
+
     /// Remplace le catalogue d'un profil (le mot de passe éventuel du catalogue est ignoré).
     @discardableResult
     public mutating func update(profileID: String, _ change: (inout Catalog) -> Void) -> Bool {
@@ -148,5 +203,24 @@ public struct ProfileStore: Codable, Sendable, Equatable {
                   version: try c.decodeIfPresent(Int.self, forKey: .version) ?? 1)
         adminsUnlocked = try c.decodeIfPresent(Bool.self, forKey: .adminsUnlocked) ?? false
         unfilteredAccounts = Array(Set(try c.decodeIfPresent([String].self, forKey: .unfilteredAccounts) ?? [])).sorted()
+    }
+}
+
+extension Catalog {
+    /// Ces réglages, avec les règles d'un autre catalogue : listes cochées, mode strict, domaines autorisés et
+    /// bloqués, réseaux sociaux. Le reste (pause, options de Privoxy, journal, mise à jour, définition des
+    /// listes) ne change pas : il vaut pour tout le Mac. Une liste que l'autre catalogue ne connaît pas garde
+    /// son état.
+    public func withRules(of other: Catalog) -> Catalog {
+        var c = self
+        let enabled = Dictionary(other.categories.map { ($0.id, $0.enabled) }, uniquingKeysWith: { first, _ in first })
+        for i in c.categories.indices {
+            if let e = enabled[c.categories[i].id] { c.categories[i].enabled = e }
+        }
+        c.strictMode = other.strictMode
+        c.allowlist = other.allowlist
+        c.blockedDomains = other.blockedDomains
+        c.services = other.services
+        return c
     }
 }

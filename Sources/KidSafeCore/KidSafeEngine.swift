@@ -268,11 +268,12 @@ public struct KidSafeEngine: Sendable {
 
     /// Télécharge, convertit et installe les listes cochées, puis enregistre l'état.
     /// `progress` : étape de chaque liste (téléchargement, conversion, remplacement dans Privoxy).
-    public func apply(_ catalog: Catalog, installer: PrivoxyInstaller, date: Date = Date(),
+    /// `others` : réglages des autres comptes, dont les listes sont téléchargées aussi (voir `BlocklistUpdater.prepare`).
+    public func apply(_ catalog: Catalog, others: [Catalog] = [], installer: PrivoxyInstaller, date: Date = Date(),
                       progress: (@Sendable (String, ListProgress) -> Void)? = nil) async throws -> ApplyResult {
         let previous = loadStatus()
         let updater = BlocklistUpdater(fetcher: SourceFetcher(cacheDir: paths.cacheDir))
-        let prepared = await updater.prepare(catalog, existingConfDir: installer.confDir, date: date, progress: progress)
+        let prepared = await updater.prepare(catalog, others: others, existingConfDir: installer.confDir, date: date, progress: progress)
         for c in prepared.categories { progress?(c.id, .installing) }
         for f in prepared.failed { progress?(f.id, .installing) }
         let report = try installer.install(prepared.plan)

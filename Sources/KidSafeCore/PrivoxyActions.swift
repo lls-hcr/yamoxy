@@ -51,6 +51,24 @@ public enum PrivoxyActions {
     }
 
     public static let customBlockFileName = "yamoxy-block.action"
+
+    /// Fichiers que Privoxy charge pour ces réglages, dans l'ordre (le dernier qui correspond l'emporte) :
+    /// les listes cochées déjà téléchargées, ou le mode strict, puis les domaines bloqués à la main, les
+    /// réseaux sociaux et la liste blanche.
+    public static func loadOrder(for catalog: Catalog, available: (String) -> Bool) -> [String] {
+        var names: [String] = []
+        if catalog.strictMode {
+            if available(strictFileName) { names.append(strictFileName) }
+        } else {
+            names += catalog.categories.filter(\.enabled).map { fileName(forCategory: $0.id) }.filter(available)
+        }
+        return names + [customBlockFileName, servicesFileName, allowFileName]
+    }
+
+    /// Les règles d'un fichier, sans ses commentaires : l'en-tête porte la date de sa génération.
+    public static func rules(in file: String) -> String {
+        file.split(separator: "\n", omittingEmptySubsequences: true).filter { !$0.hasPrefix("#") }.joined(separator: "\n")
+    }
     public static let servicesFileName = "yamoxy-services.action"
 
     /// Domaines bloqués à la main par le parent.

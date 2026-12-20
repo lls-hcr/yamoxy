@@ -178,6 +178,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         w.styleMask = [.titled, .closable, .miniaturizable]
         w.isReleasedWhenClosed = false
         w.title = L("app.settings")
+        // Fenêtre fermée : le menu et la prochaine ouverture reviennent aux réglages du Mac.
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.model.selectEditingAccount(nil) }
+        }
         if settingsLanguageWatch == nil {
             // receive(on:) : la nouvelle langue est appliquée (didSet) avant de recréer la fenêtre.
             settingsLanguageWatch = model.$language.dropFirst().removeDuplicates().receive(on: RunLoop.main)

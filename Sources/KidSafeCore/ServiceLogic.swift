@@ -11,8 +11,12 @@ public enum ServiceRequest: Codable, Sendable, Equatable {
     case unlock(password: String)
     /// Reverrouiller cette connexion tout de suite.
     case lock
-    /// Remplacer les réglages du profil « Ce Mac ».
+    /// Remplacer les réglages. Depuis un compte administrateur : ceux du Mac. Depuis un compte standard déverrouillé
+    /// (Mode parent) : ses propres listes, domaines et horaires s'il en a, sinon ceux du Mac.
     case setCatalog(Catalog)
+    /// Donner à un compte ses propres listes, domaines et horaires, ou les modifier ; nil = il reprend ceux du Mac.
+    /// Réservé aux administrateurs, avec le mot de passe parent s'il y en a un.
+    case setAccountCatalog(account: String, catalog: Catalog?)
     /// Définir ou changer le mot de passe parent ; nil ou vide = le supprimer.
     case setPassword(String?)
     /// Le service prend (ou rend) la main sur le proxy du Mac. Réservé aux administrateurs.
@@ -95,6 +99,9 @@ public struct ServiceReply: Codable, Sendable, Equatable {
     public var accountFiltered: Bool?
     /// Comptes que le parent a choisi de ne pas filtrer : pour un administrateur ou une connexion déverrouillée.
     public var unfilteredAccounts: [String]?
+    /// Réglages des comptes qui ont les leurs (nom court → réglages appliqués quand il est à l'écran) : pour un
+    /// administrateur. nil : service plus ancien, ou compte standard.
+    public var accountCatalogs: [String: Catalog]?
 
     public init(error: ServiceError?, hasPassword: Bool, canModify: Bool, retryAfter: Date?, profileName: String,
                 catalog: Catalog?, status: YamoxyService.Status?, blocks: [BlockLog.Entry]? = nil, monitor: ServiceMonitor? = nil,
@@ -202,10 +209,16 @@ public struct ServiceLogic: Sendable {
     public func reply(client: ServiceClientInfo, session: ServiceSession, at now: Date, error: ServiceError? = nil) -> ServiceReply {
         let allowed = canModify(client: client, session: session, at: now)
         let profile = store.profile(forAccount: nil)
+        // Un administrateur voit les réglages du Mac ; un compte standard en Mode parent, ceux qui s'appliquent à lui.
+        let parentView = Self.managesAccounts(client)
+        let visible = parentView ? profile.catalog : store.catalog(forAccount: client.account)
         var r = ServiceReply(error: error, hasPassword: store.parentPassword != nil, canModify: allowed,
                              retryAfter: throttle.canTry(at: now) ? nil : throttle.blockedUntil,
-                             profileName: profile.name, catalog: allowed || client.isAdmin ? profile.catalog : nil, status: nil,
+                             profileName: profile.name, catalog: allowed || client.isAdmin ? visible : nil, status: nil,
                              blocks: nil, monitor: nil)
+        if parentView {
+            r.accountCatalogs = Dictionary(uniqueKeysWithValues: store.accountsWithOwnRules.map { ($0, store.catalog(forAccount: $0)) })
+        }
         r.adminsUnlocked = store.adminsUnlocked
         r.accountFiltered = store.isFiltered(account: client.account)
         r.unfilteredAccounts = allowed || client.isAdmin ? store.unfilteredAccounts : nil
@@ -238,7 +251,19 @@ public struct ServiceLogic: Sendable {
 
         case .setCatalog(let catalog):
             guard canModify(client: client, session: session, at: now) else { return done(denial(client)) }
-            guard store.update(profileID: store.profile(forAccount: nil).id, { $0 = catalog }) else { return done(.invalid) }
+            guard store.setCatalog(catalog, forAccount: Self.managesAccounts(client) ? nil : client.account) else { return done(.invalid) }
+            return done(nil, [.save, .reapply])
+
+        case .setAccountCatalog(let account, let catalog):
+            guard Self.managesAccounts(client) else { return done(.adminOnly) }
+            guard canModify(client: client, session: session, at: now) else { return done(.locked) }
+            guard Self.isAccountName(account) else { return done(.invalid) }
+            if let catalog {
+                store.setOwnRules(true, account: account)
+                guard store.setCatalog(catalog, forAccount: account) else { return done(.invalid) }
+            } else {
+                guard store.setOwnRules(false, account: account) else { return done() }
+            }
             return done(nil, [.save, .reapply])
 
         case .setPassword(let new):
@@ -262,9 +287,7 @@ public struct ServiceLogic: Sendable {
         case .setAccountFiltered(let account, let filtered):
             guard client.isAdmin || client.uid == 0 else { return done(.adminOnly) }
             guard canModify(client: client, session: session, at: now) else { return done(.locked) }
-            // Un nom court de compte macOS, rien d'autre.
-            guard !account.isEmpty, account.utf8.count <= 255, account.allSatisfy({ $0.isLetter || $0.isNumber || "._-".contains($0) })
-            else { return done(.invalid) }
+            guard Self.isAccountName(account) else { return done(.invalid) }
             guard store.setFiltered(filtered, account: account) else { return done() }
             return done(nil, [.save, .screenAccount])
 
@@ -340,4 +363,12 @@ public struct ServiceLogic: Sendable {
     }
 
     private func denial(_ client: ServiceClientInfo) -> ServiceError { store.parentPassword != nil ? .locked : .adminOnly }
+
+    /// Ce client règle-t-il les comptes du Mac (administrateur, ou root) ?
+    static func managesAccounts(_ client: ServiceClientInfo) -> Bool { client.isAdmin || client.uid == 0 }
+
+    /// Un nom court de compte macOS, rien d'autre.
+    static func isAccountName(_ name: String) -> Bool {
+        !name.isEmpty && name.utf8.count <= 255 && name.allSatisfy { $0.isLetter || $0.isNumber || "._-".contains($0) }
+    }
 }

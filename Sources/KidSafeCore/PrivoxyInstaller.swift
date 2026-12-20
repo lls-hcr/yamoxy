@@ -47,8 +47,11 @@ public struct PrivoxyInstaller: Sendable {
         /// Fichiers à écrire (nom → contenu), dans l'ordre de chargement.
         public var files: [(name: String, content: String)]
         public var options: PrivoxyConfigEditor.Options
-        public init(files: [(name: String, content: String)], options: PrivoxyConfigEditor.Options) {
-            self.files = files; self.options = options
+        /// Fichiers que Privoxy charge, dans l'ordre ; nil = tous ceux de `files`. Les autres sont écrits et
+        /// gardés pour les comptes qui ont d'autres réglages.
+        public var active: [String]?
+        public init(files: [(name: String, content: String)], options: PrivoxyConfigEditor.Options, active: [String]? = nil) {
+            self.files = files; self.options = options; self.active = active
         }
     }
 
@@ -62,7 +65,7 @@ public struct PrivoxyInstaller: Sendable {
     public func install(_ plan: Plan) throws -> Report {
         let fm = FileManager.default
         let oldConfig = try String(contentsOf: configFile, encoding: .utf8)
-        let newConfig = PrivoxyConfigEditor.apply(actionFiles: plan.files.map(\.name), to: oldConfig, options: plan.options)
+        let newConfig = PrivoxyConfigEditor.apply(actionFiles: plan.active ?? plan.files.map(\.name), to: oldConfig, options: plan.options)
         let wanted = Set(plan.files.map(\.name))
         let stale = try existingKidSafeFiles().filter { !wanted.contains($0) }
 
@@ -157,6 +160,68 @@ public struct PrivoxyInstaller: Sendable {
                 throw error
             }
         }
+    }
+
+    public struct SwitchReport: Sendable, Equatable {
+        /// Un fichier ou la config a été réécrit.
+        public var changed = false
+        /// Listes cochées pour ces réglages mais pas encore téléchargées (identifiants) : elles ne sont pas chargées.
+        public var missing: [String] = []
+        public init() {}
+    }
+
+    /// Passe aux réglages d'un autre compte sans rien télécharger : réécrit les trois petits fichiers (domaines
+    /// bloqués, réseaux sociaux, liste blanche) s'ils diffèrent, puis la liste des fichiers que Privoxy charge.
+    /// `relay` : ce compte n'est pas filtré, Privoxy transmet tout. En pause, la config reste en pause.
+    /// Sans effet si rien ne change ; retour arrière si Privoxy refuse la config.
+    public func switchRules(to catalog: Catalog, relay: Bool = false, date: Date = Date()) throws -> SwitchReport {
+        var report = SwitchReport()
+        let old = try String(contentsOf: configFile, encoding: .utf8)
+        guard PrivoxyConfigEditor.hasBlock(old) else { return report }
+        let fm = FileManager.default
+        func exists(_ name: String) -> Bool { fm.fileExists(atPath: confDir.appendingPathComponent(name).path) }
+
+        var replaced: [(name: String, previous: String?)] = []
+        func put(_ name: String, _ content: String) throws {
+            let url = confDir.appendingPathComponent(name)
+            let current = try? String(contentsOf: url, encoding: .utf8)
+            if let current, PrivoxyActions.rules(in: current) == PrivoxyActions.rules(in: content) { return }
+            try writeAtomically(content, to: url)
+            replaced.append((name, current))
+        }
+        func rollBack() {
+            try? writeAtomically(old, to: configFile, keepAttributesOf: configFile)
+            for r in replaced {
+                let url = confDir.appendingPathComponent(r.name)
+                if let previous = r.previous { try? writeAtomically(previous, to: url) } else { try? fm.removeItem(at: url) }
+            }
+        }
+        do {
+            try put(PrivoxyActions.customBlockFileName, PrivoxyActions.customBlockFile(domains: catalog.blockedDomains, date: date))
+            try put(PrivoxyActions.servicesFileName, PrivoxyActions.servicesFile(blocked: catalog.blockedServices(at: date)))
+            try put(PrivoxyActions.allowFileName, PrivoxyActions.allowFile(domains: catalog.allowlist, date: date))
+            if catalog.strictMode, !exists(PrivoxyActions.strictFileName) {
+                try put(PrivoxyActions.strictFileName, PrivoxyActions.strictFile(date: date))
+            }
+            var opts = PrivoxyConfigEditor.Options(catalog: catalog)
+            opts.relay = relay
+            opts.active = !PrivoxyConfigEditor.isPaused(old)
+            var names: [String] = []
+            if opts.active {
+                names = PrivoxyActions.loadOrder(for: catalog, available: exists)
+                if !catalog.strictMode {
+                    report.missing = catalog.categories.filter { $0.enabled && !exists(PrivoxyActions.fileName(forCategory: $0.id)) }.map(\.id)
+                }
+            }
+            let new = PrivoxyConfigEditor.apply(actionFiles: names, to: old, options: opts)
+            if new != old { try writeAtomically(new, to: configFile, keepAttributesOf: configFile) }
+            report.changed = new != old || !replaced.isEmpty
+            if report.changed, let bin = privoxyBinary { try configTest(binary: bin) }
+        } catch {
+            rollBack()
+            throw error
+        }
+        return report
     }
 
     /// Teste la configuration actuelle (après une modification manuelle de user.action, par exemple).

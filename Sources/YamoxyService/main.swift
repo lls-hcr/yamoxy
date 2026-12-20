@@ -121,7 +121,12 @@ final class Service: @unchecked Sendable {
     }
 
     var store: ProfileStore { logic.store }
-    var catalog: Catalog { store.profile(forAccount: nil).catalog }
+    /// Compte à l'écran au dernier relevé (voir `syncScreenAccount`).
+    var screenName: String?
+    /// Prochain essai de téléchargement d'une liste manquante pour le compte à l'écran.
+    var missingRetryAt: Date?
+    /// Réglages appliqués : ceux du compte à l'écran (les siens s'il en a, sinon ceux du Mac).
+    var catalog: Catalog { store.catalog(forAccount: screenName) }
     var endpoint: SystemStatus.Endpoint { .init(host: "127.0.0.1", port: port) }
     var configPath: String { BundledPrivoxy.installDir(supportDir: Ctx.dir).appendingPathComponent("config").path }
 
@@ -298,17 +303,30 @@ final class Service: @unchecked Sendable {
     func syncScreenAccount() {
         guard !idle, let installer else { return }
         let account = screenAccount()
+        let arrived = account != screenName
+        screenName = account
         let unfiltered = !store.isFiltered(account: account)
-        var options = PrivoxyConfigEditor.Options(catalog: catalog)
-        options.relay = unfiltered
-        do { try installer.updateOptions(options) } catch {
+        let report: PrivoxyInstaller.SwitchReport
+        do { report = try installer.switchRules(to: catalog, relay: unfiltered) } catch {
             lastError = "Compte à l'écran : \(error.localizedDescription)"; log(lastError!)
             return
         }
-        guard unfiltered != screenUnfiltered else { return }
-        screenUnfiltered = unfiltered
-        log(unfiltered ? "Compte \(account ?? "?") à l'écran : non filtré (choix du parent)"
-                       : "Compte \(account ?? "aucun") à l'écran : filtrage repris")
+        // Une liste cochée pour ce compte n'a jamais été téléchargée (échec précédent) : nouvel essai, pas en boucle.
+        if !report.missing.isEmpty, !applying, missingRetryAt.map({ $0 <= Date() }) ?? true {
+            missingRetryAt = Date().addingTimeInterval(10 * 60)
+            log("Liste(s) à télécharger pour le compte à l'écran : \(report.missing.joined(separator: ", "))")
+            reapply()
+        }
+        if unfiltered != screenUnfiltered {
+            screenUnfiltered = unfiltered
+            log(unfiltered ? "Compte \(account ?? "?") à l'écran : non filtré (choix du parent)"
+                           : "\(account.map { "Compte \($0) à l'écran" } ?? "Fenêtre d'ouverture de session") : filtrage repris")
+        } else if arrived, report.changed, !unfiltered {
+            log("\(account.map { "Compte \($0) à l'écran" } ?? "Fenêtre d'ouverture de session") : "
+                + "\(store.hasOwnRules(account: account) ? "ses réglages" : "réglages du Mac") appliqués")
+        } else if !arrived, !report.changed {
+            return
+        }
         publish()
     }
 
@@ -330,10 +348,15 @@ final class Service: @unchecked Sendable {
     /// Un compte supprimé du Mac sort de la liste des comptes non filtrés : un nouveau compte du même nom
     /// repart filtré. Seulement si l'annuaire répond (sinon on ne conclut rien).
     func pruneUnfilteredAccounts() {
-        guard Ctx.isRoot, !store.unfilteredAccounts.isEmpty, getpwnam("root") != nil else { return }
+        guard Ctx.isRoot, !(store.unfilteredAccounts.isEmpty && store.accountsWithOwnRules.isEmpty), getpwnam("root") != nil else { return }
         for name in store.unfilteredAccounts where getpwnam(name) == nil {
             logic.store.setFiltered(true, account: name)
             log("Compte \(name) supprimé du Mac : retiré des comptes non filtrés")
+            save()
+        }
+        for name in store.accountsWithOwnRules where getpwnam(name) == nil {
+            logic.store.setOwnRules(false, account: name)
+            log("Compte \(name) supprimé du Mac : ses réglages propres sont retirés")
             save()
         }
     }
@@ -362,7 +385,10 @@ final class Service: @unchecked Sendable {
     /// pause ou filtrage désactivé → Privoxy en simple relais.
     func reapply() {
         guard !idle, let installer else { return }
+        screenName = screenAccount()
         let catalog = self.catalog
+        // Les listes des autres comptes sont téléchargées aussi : changer de compte à l'écran ne télécharge rien.
+        let others = store.allCatalogs
         guard catalog.filteringEnabled else {
             do { try engine.pause(catalog, installer: installer); lastError = nil; log("Filtrage en pause") }
             catch { lastError = "Pause : \(error.localizedDescription)"; log(lastError!) }
@@ -373,7 +399,7 @@ final class Service: @unchecked Sendable {
         Task.detached { [self] in
             var failure: String?
             do {
-                _ = try await engine.apply(catalog, installer: installer)
+                _ = try await engine.apply(catalog, others: others, installer: installer)
                 _ = try engine.refreshServices(catalog, installer: installer)
             } catch {
                 failure = "Listes : \(error.localizedDescription)"
@@ -741,6 +767,7 @@ final class Service: @unchecked Sendable {
         case .setTakeover: return "setTakeover"
         case .setAdminsUnlocked(let on): return "setAdminsUnlocked(\(on))"
         case .setAccountFiltered(let account, let filtered): return "setAccountFiltered(\(account), \(filtered))"
+        case .setAccountCatalog(let account, let catalog): return "setAccountCatalog(\(account), \(catalog == nil ? "retiré" : "réglages"))"
         case .refreshLists: return "refreshLists"
         case .restartPrivoxy: return "restartPrivoxy"
         case .setFirefoxLock(let on): return "setFirefoxLock(\(on))"
@@ -887,6 +914,19 @@ final class Service: @unchecked Sendable {
                 case "account":   // `account lou off` : ne plus filtrer ce compte ; `account lou on`
                     let words = arg.split(separator: " ").map(String.init)
                     if words.count == 2 { request = .setAccountFiltered(account: words[0], filtered: words[1] != "off") }
+                case "own", "ownblock", "ownallow", "ownlists":   // réglages propres d'un compte
+                    let words = arg.split(separator: " ").map(String.init)
+                    guard words.count == 2 else { break }
+                    var own = store.catalog(forAccount: words[0])
+                    switch cmd {
+                    case "own": request = .setAccountCatalog(account: words[0], catalog: words[1] == "off" ? nil : own)   // `own lou on`
+                    case "ownblock": own.blockedDomains.append(words[1]); request = .setAccountCatalog(account: words[0], catalog: own)
+                    case "ownallow": own.allowlist.append(words[1]); request = .setAccountCatalog(account: words[0], catalog: own)
+                    default:   // `ownlists lou ads,adult`
+                        let ids = Set(words[1].split(separator: ",").map(String.init))
+                        for i in own.categories.indices { own.categories[i].enabled = ids.contains(own.categories[i].id) }
+                        request = .setAccountCatalog(account: words[0], catalog: own)
+                    }
                 case "uninstall": request = .uninstall
                 default: log("Test : commande inconnue « \(cmd) »")
                 }

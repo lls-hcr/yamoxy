@@ -2816,3 +2816,241 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(!AppPresenceWatch.isPresent(app))
     }
 }
+
+/// 0.11 : listes, domaines et horaires propres à un compte, appliqués quand il est à l'écran.
+@Suite struct AccountRulesTests {
+    private let parent = ServiceClientInfo(uid: 501, isAdmin: true, account: "camille")
+    private let kid = ServiceClientInfo(uid: 502, isAdmin: false, account: "lou")
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func catalog(a: Bool = true, b: Bool = false) -> Catalog {
+        Catalog(categories: [.init(id: "a", name: "A", enabled: a, sources: []), .init(id: "b", name: "B", enabled: b, sources: [])])
+    }
+
+    private func logic(password: String? = nil) -> ServiceLogic {
+        var store = ProfileStore.fresh(catalog: catalog(), name: "Ce Mac")
+        store.parentPassword = password.map { PasswordHash.make($0, iterations: 1000) }
+        var l = ServiceLogic(store: store)
+        l.hashIterations = 1000
+        return l
+    }
+
+    @Test func anAccountWithoutItsOwnRulesFollowsTheMac() {
+        var store = ProfileStore.fresh(catalog: catalog(), name: "Ce Mac")
+        #expect(!store.hasOwnRules(account: "lou") && store.accountsWithOwnRules.isEmpty)
+        #expect(store.catalog(forAccount: "lou") == store.macCatalog && store.catalog(forAccount: nil) == store.macCatalog)
+        #expect(store.allCatalogs == [store.macCatalog])
+        // Sans réglages propres, une modification faite pour lui va dans les réglages du Mac.
+        var c = store.macCatalog
+        c.blockedDomains = ["jeu.test"]
+        let saved = store.setCatalog(c, forAccount: "lou")
+        #expect(saved && store.macCatalog.blockedDomains == ["jeu.test"] && store.profiles.count == 1)
+    }
+
+    @Test func ownRulesCoverListsDomainsAndSocialNetworksOnly() {
+        var store = ProfileStore.fresh(catalog: catalog(), name: "Ce Mac")
+        let given = store.setOwnRules(true, account: "lou")
+        let again = store.setOwnRules(true, account: "lou")
+        #expect(given && !again && store.accountsWithOwnRules == ["lou"] && store.isValid)
+        // Au départ : une copie des réglages du Mac.
+        #expect(store.catalog(forAccount: "lou") == store.macCatalog)
+
+        var own = store.catalog(forAccount: "lou")
+        own.categories[1].enabled = true
+        own.blockedDomains = ["jeu.test"]
+        own.allowlist = ["ecole.test"]
+        own.strictMode = true
+        own.filteringEnabled = false          // pause : vaut pour tout le Mac
+        own.refreshHours = 6                  // option du Mac
+        let saved = store.setCatalog(own, forAccount: "lou")
+        #expect(saved)
+        // Les règles sont pour Lou seulement…
+        let mac = store.macCatalog, lou = store.catalog(forAccount: "lou")
+        #expect(mac.categories.map(\.enabled) == [true, false] && mac.blockedDomains.isEmpty && mac.allowlist.isEmpty && !mac.strictMode)
+        #expect(lou.categories.map(\.enabled) == [true, true] && lou.blockedDomains == ["jeu.test"] && lou.allowlist == ["ecole.test"] && lou.strictMode)
+        // … le reste est pour tout le Mac.
+        #expect(!mac.filteringEnabled && mac.refreshHours == 6 && !lou.filteringEnabled && lou.refreshHours == 6)
+        #expect(store.catalog(forAccount: "sacha") == mac)
+        #expect(store.allCatalogs == [mac, lou])
+
+        // Une option changée ensuite pour le Mac vaut aussi pour Lou, sans toucher à ses règles.
+        var m = mac
+        m.filteringEnabled = true
+        m.blockedDomains = ["pub.test"]
+        _ = store.setCatalog(m, forAccount: nil)
+        #expect(store.catalog(forAccount: "lou").filteringEnabled && store.catalog(forAccount: "lou").blockedDomains == ["jeu.test"])
+
+        // Une liste ajoutée plus tard aux réglages du Mac, que Lou ne connaît pas, s'applique aussi à lui.
+        var more = store.macCatalog
+        more.categories.append(.init(id: "c", name: "C", enabled: true, sources: []))
+        _ = store.setCatalog(more, forAccount: nil)
+        #expect(store.catalog(forAccount: "lou").categories.map(\.id) == ["a", "b", "c"])
+        #expect(store.catalog(forAccount: "lou").categories.map(\.enabled) == [true, true, true])
+    }
+
+    @Test func ownRulesSurviveSavingAndCanBeRemoved() throws {
+        var store = ProfileStore.fresh(catalog: catalog(), name: "Ce Mac")
+        _ = store.setOwnRules(true, account: "lou")
+        var own = store.catalog(forAccount: "lou")
+        own.blockedDomains = ["jeu.test"]
+        _ = store.setCatalog(own, forAccount: "lou")
+        let back = try JSONDecoder().decode(ProfileStore.self, from: JSONEncoder().encode(store))
+        #expect(back == store && back.catalog(forAccount: "lou").blockedDomains == ["jeu.test"])
+
+        let removed = store.setOwnRules(false, account: "lou")
+        let twice = store.setOwnRules(false, account: "lou")
+        #expect(removed && !twice && store.profiles.count == 1 && store.assignments.isEmpty)
+        #expect(store.catalog(forAccount: "lou") == store.macCatalog)
+    }
+
+    @Test func onlyAParentGivesAnAccountItsOwnSettings() {
+        var l = logic(password: "secret")
+        var a = ServiceSession(), c = ServiceSession()
+        var own = l.store.macCatalog
+        own.blockedDomains = ["jeu.test"]
+        // Un compte standard, même avec le mot de passe parent : non.
+        _ = l.handle(.unlock(password: "secret"), client: kid, session: &c, at: t0)
+        #expect(l.handle(.setAccountCatalog(account: "lou", catalog: own), client: kid, session: &c, at: t0).reply.error == .adminOnly)
+        // Un administrateur : le mot de passe parent d'abord.
+        #expect(l.handle(.setAccountCatalog(account: "lou", catalog: own), client: parent, session: &a, at: t0).reply.error == .locked)
+        _ = l.handle(.unlock(password: "secret"), client: parent, session: &a, at: t0)
+        #expect(l.handle(.setAccountCatalog(account: "a b", catalog: own), client: parent, session: &a, at: t0).reply.error == .invalid)
+        let done = l.handle(.setAccountCatalog(account: "lou", catalog: own), client: parent, session: &a, at: t0)
+        #expect(done.reply.error == nil && done.effects == [.save, .reapply])
+        // Le parent voit les réglages du Mac, et ceux de Lou à part.
+        #expect(done.reply.catalog?.blockedDomains == [] && done.reply.accountCatalogs?["lou"]?.blockedDomains == ["jeu.test"])
+        // Retirer : Lou suit de nouveau le Mac ; le redemander ne fait rien.
+        let off = l.handle(.setAccountCatalog(account: "lou", catalog: nil), client: parent, session: &a, at: t0)
+        #expect(off.effects == [.save, .reapply] && off.reply.accountCatalogs?.isEmpty == true)
+        #expect(l.handle(.setAccountCatalog(account: "lou", catalog: nil), client: parent, session: &a, at: t0).effects.isEmpty)
+    }
+
+    @Test func parentModeInAChildAccountChangesThatAccountsRules() {
+        var l = logic(password: "secret")
+        var a = ServiceSession(), c = ServiceSession()
+        _ = l.handle(.unlock(password: "secret"), client: parent, session: &a, at: t0)
+        var own = l.store.macCatalog
+        own.blockedDomains = ["jeu.test"]
+        _ = l.handle(.setAccountCatalog(account: "lou", catalog: own), client: parent, session: &a, at: t0)
+
+        // Verrouillé, l'enfant ne lit rien ; en Mode parent, il voit les réglages qui s'appliquent à lui.
+        #expect(l.handle(.status, client: kid, session: &c, at: t0).reply.catalog == nil)
+        let seen = l.handle(.unlock(password: "secret"), client: kid, session: &c, at: t0).reply
+        #expect(seen.catalog?.blockedDomains == ["jeu.test"] && seen.accountCatalogs == nil)
+        // « Autoriser ce site » depuis son compte : pour lui, pas pour tout le Mac. La pause, elle, vaut pour le Mac.
+        var edited = seen.catalog!
+        edited.allowlist = ["ecole.test"]
+        edited.filteringEnabled = false
+        #expect(l.handle(.setCatalog(edited), client: kid, session: &c, at: t0).reply.error == nil)
+        #expect(l.store.macCatalog.allowlist.isEmpty && !l.store.macCatalog.filteringEnabled)
+        #expect(l.store.catalog(forAccount: "lou").allowlist == ["ecole.test"])
+
+        // Un enfant sans réglages propres modifie ceux du Mac, comme avant.
+        let sacha = ServiceClientInfo(uid: 503, isAdmin: false, account: "sacha")
+        var s = ServiceSession()
+        var mac = l.handle(.unlock(password: "secret"), client: sacha, session: &s, at: t0).reply.catalog!
+        mac.allowlist = ["musee.test"]
+        _ = l.handle(.setCatalog(mac), client: sacha, session: &s, at: t0)
+        #expect(l.store.macCatalog.allowlist == ["musee.test"] && l.store.catalog(forAccount: "lou").allowlist == ["ecole.test"])
+    }
+
+    @Test func listsOfEveryAccountAreDownloadedButOnlyTheActiveOnesLoaded() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("yamoxy-comptes-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let src = dir.appendingPathComponent("list.txt")
+        try "||bad.com^\n".write(to: src, atomically: true, encoding: .utf8)
+        func cat(_ id: String, _ on: Bool) -> Catalog.Category { .init(id: id, name: id, enabled: on, sources: [.init(url: src.absoluteString)]) }
+        let mac = Catalog(categories: [cat("a", true), cat("b", false), cat("c", false)])
+        var lou = mac
+        lou.categories[1].enabled = true
+        var strict = mac
+        strict.strictMode = true
+        let updater = BlocklistUpdater(fetcher: SourceFetcher(cacheDir: dir.appendingPathComponent("cache")))
+
+        let r = await updater.prepare(mac, others: [mac, lou, strict], existingConfDir: nil)
+        #expect(r.plan.files.map(\.name) == ["yamoxy-strict.action", "yamoxy-cat-a.action", "yamoxy-cat-b.action",
+                                             "yamoxy-block.action", "yamoxy-services.action", "yamoxy-allow.action"])
+        #expect(r.plan.active == ["yamoxy-cat-a.action", "yamoxy-block.action", "yamoxy-services.action", "yamoxy-allow.action"])
+        // Le compte en mode strict à l'écran : seule sa règle est chargée, les listes restent sur le disque.
+        let s = await updater.prepare(strict, others: [mac, lou], existingConfDir: nil)
+        #expect(s.plan.active == ["yamoxy-strict.action", "yamoxy-block.action", "yamoxy-services.action", "yamoxy-allow.action"])
+        #expect(s.plan.files.map(\.name).contains("yamoxy-cat-b.action"))
+        // Un seul jeu de réglages : comme avant.
+        let alone = await updater.prepare(mac, existingConfDir: nil)
+        #expect(alone.plan.active == alone.plan.files.map(\.name))
+    }
+
+    @Test func switchingAccountsLoadsTheirListsWithoutDownloading() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("yamoxy-bascule-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try ConfigEditorTests.config.write(to: dir.appendingPathComponent("config"), atomically: true, encoding: .utf8)
+        let inst = PrivoxyInstaller(confDir: dir)
+        func read(_ name: String) -> String { (try? String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8)) ?? "" }
+        func loaded() -> [String] { PrivoxyConfigEditor.managedActionFiles(in: read("config")) }
+
+        let mac = catalog()
+        var lou = catalog(a: true, b: true)
+        lou.blockedDomains = ["jeu.test"]
+        lou.allowlist = ["ecole.test"]
+        // Listes des deux comptes sur le disque ; celles du Mac chargées.
+        let small = ["yamoxy-block.action", "yamoxy-services.action", "yamoxy-allow.action"]
+        _ = try inst.install(.init(files: [("yamoxy-cat-a.action", "{+block}\n.a.test\n"), ("yamoxy-cat-b.action", "{+block}\n.b.test\n"),
+                                           ("yamoxy-block.action", PrivoxyActions.customBlockFile(domains: [])),
+                                           ("yamoxy-services.action", PrivoxyActions.servicesFile(blocked: [])),
+                                           ("yamoxy-allow.action", PrivoxyActions.allowFile(domains: []))],
+                                   options: .init(catalog: mac), active: ["yamoxy-cat-a.action"] + small))
+        #expect(loaded() == ["yamoxy-cat-a.action"] + small)
+        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("yamoxy-cat-b.action").path))
+
+        // Même compte : rien n'est réécrit, même plus tard (l'en-tête daté ne compte pas).
+        let later = Date().addingTimeInterval(3600)
+        #expect(try inst.switchRules(to: mac, date: later) == PrivoxyInstaller.SwitchReport())
+
+        // Lou arrive à l'écran : ses listes, ses domaines.
+        let toLou = try inst.switchRules(to: lou, date: later)
+        #expect(toLou.changed && toLou.missing.isEmpty)
+        #expect(loaded() == ["yamoxy-cat-a.action", "yamoxy-cat-b.action"] + small)
+        #expect(read("yamoxy-block.action").contains(".jeu.test") && read("yamoxy-allow.action").contains(".ecole.test"))
+        #expect(try inst.switchRules(to: lou, date: later.addingTimeInterval(60)).changed == false)
+
+        // Retour au Mac : comme au départ.
+        #expect(try inst.switchRules(to: mac).changed)
+        #expect(loaded() == ["yamoxy-cat-a.action"] + small && !read("yamoxy-block.action").contains("jeu.test"))
+
+        // Une liste cochée mais jamais téléchargée : signalée, pas chargée.
+        var more = mac
+        more.categories.append(.init(id: "c", name: "C", enabled: true, sources: []))
+        let partial = try inst.switchRules(to: more)
+        #expect(partial.missing == ["c"] && loaded() == ["yamoxy-cat-a.action"] + small)
+
+        // Mode strict : sa règle est créée au besoin et remplace les listes.
+        var strict = mac
+        strict.strictMode = true
+        #expect(try inst.switchRules(to: strict).changed)
+        #expect(loaded() == ["yamoxy-strict.action"] + small)
+
+        // Compte non filtré : mêmes fichiers, Privoxy en simple relais ; puis retour au filtrage.
+        _ = try inst.switchRules(to: mac)
+        let filtering = read("config")
+        #expect(try inst.switchRules(to: mac, relay: true).changed)
+        #expect(read("config") != filtering && loaded() == ["yamoxy-cat-a.action"] + small)
+        _ = try inst.switchRules(to: mac)
+        #expect(read("config") == filtering)
+
+        // En pause : la config reste en pause, seuls les petits fichiers suivent le compte.
+        try inst.pause(options: .init(catalog: mac))
+        let paused = read("config")
+        #expect(try inst.switchRules(to: lou).changed)
+        #expect(read("config") == paused && read("yamoxy-block.action").contains(".jeu.test"))
+    }
+
+    @Test func aFileIsComparedByItsRulesNotItsDate() {
+        let first = PrivoxyActions.customBlockFile(domains: ["jeu.test"], date: Date(timeIntervalSince1970: 1_800_000_000))
+        let later = PrivoxyActions.customBlockFile(domains: ["jeu.test"], date: Date(timeIntervalSince1970: 1_800_086_400))
+        let other = PrivoxyActions.customBlockFile(domains: ["autre.test"], date: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(first != later && PrivoxyActions.rules(in: first) == PrivoxyActions.rules(in: later))
+        #expect(PrivoxyActions.rules(in: first) != PrivoxyActions.rules(in: other))
+    }
+}

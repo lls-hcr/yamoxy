@@ -27,16 +27,23 @@ public struct BlocklistUpdater: Sendable {
 
     /// Une catégorie en échec n'est pas retirée : si son fichier existe déjà dans `confDir`,
     /// il est conservé tel quel plutôt que de laisser l'enfant sans protection.
-    public func prepare(_ catalog: Catalog, existingConfDir: URL?, date: Date = Date(),
+    ///
+    /// `others` : réglages des autres comptes du Mac. Leurs listes sont téléchargées aussi, pour qu'un changement
+    /// de compte à l'écran ne demande aucun téléchargement ; Privoxy ne charge que celles de `catalog`.
+    public func prepare(_ catalog: Catalog, others: [Catalog] = [], existingConfDir: URL?, date: Date = Date(),
                         progress: (@Sendable (String, ListProgress) -> Void)? = nil) async -> Result {
         var files: [(name: String, content: String)] = []
         var results: [CategoryResult] = []
         var failed: [(String, String)] = []
 
-        if catalog.strictMode {
+        let all = [catalog] + others
+        var wanted = Set<String>()
+        for c in all where !c.strictMode { wanted.formUnion(c.categories.filter(\.enabled).map(\.id)) }
+        if all.contains(where: \.strictMode) {
             files.append((PrivoxyActions.strictFileName, PrivoxyActions.strictFile()))
-        } else {
-            for cat in catalog.categories where cat.enabled {
+        }
+        do {
+            for cat in catalog.categories where wanted.contains(cat.id) {
                 let name = PrivoxyActions.fileName(forCategory: cat.id)
                 var merged = ParsedBlocklist()
                 var warnings: [String] = []
@@ -96,6 +103,8 @@ public struct BlocklistUpdater: Sendable {
         files.append((PrivoxyActions.allowFileName, PrivoxyActions.allowFile(domains: catalog.allowlist)))
 
         let options = PrivoxyConfigEditor.Options(catalog: catalog)
-        return Result(plan: .init(files: files, options: options), categories: results, failed: failed)
+        let present = Set(files.map(\.name))
+        let active = PrivoxyActions.loadOrder(for: catalog) { present.contains($0) }
+        return Result(plan: .init(files: files, options: options, active: active), categories: results, failed: failed)
     }
 }

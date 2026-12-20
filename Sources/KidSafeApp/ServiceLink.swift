@@ -208,7 +208,7 @@ final class ServiceLink: ObservableObject {
     // MARK: - États de démonstration (captures d'écran)
 
     func loadDemo(protection: ServiceProtection, parentMode: Bool = false, blocked: [String] = [], password: Bool = true,
-                  minimalUI: Bool = true, catalog: Catalog? = nil, unfiltered: [String] = []) {
+                  minimalUI: Bool = true, catalog: Catalog? = nil, unfiltered: [String] = [], ownRules: [String: Catalog] = [:]) {
         var status = YamoxyService.Status(version: "0.10.0", pid: 1, startedAt: Date(), updatedAt: Date(), port: 8128,
                                           privoxyListening: true, privoxyRestarts: 0, profileName: "Ce Mac", filteringEnabled: true,
                                           listsAppliedAt: Date(), takesOverSystemProxy: true, systemProxyOK: true, lastError: nil)
@@ -238,6 +238,7 @@ final class ServiceLink: ObservableObject {
         reply = ServiceReply(error: nil, hasPassword: password, canModify: parentMode, retryAfter: nil, profileName: "Ce Mac",
                              catalog: catalog ?? (parentMode ? .default : nil), status: status, blocks: nil, monitor: nil)
         reply?.unfilteredAccounts = unfiltered
+        reply?.accountCatalogs = ownRules
         message = nil
         demo = true
         active = minimalUI

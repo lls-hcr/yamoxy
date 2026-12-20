@@ -101,6 +101,19 @@ struct Screenshotter {
             windowShot(tab: 4, "service-advanced", into: dir)
             windowShot(tab: 3, "service-protection", scrollTo: "protection", keepTop: 372, into: dir)
             windowShot(tab: 3, "service-password", scrollTo: "password", into: dir)
+            // 0.11 : Lou a ses propres réglages (plus de listes, un domaine bloqué), Sacha suit ceux du Mac.
+            var lou = model.catalog
+            for i in lou.categories.indices where lou.categories[i].custom != true { lou.categories[i].enabled = i % 3 != 2 }
+            lou.blockedDomains = ["jeux-en-ligne.example"]
+            model.loadDemoService(ownRules: ["lou": lou])
+            model.editingAccount = "lou"; model.absorbService()
+            windowShot(tab: 0, "service-scope-lists", into: dir)
+            windowShot(tab: 3, "service-scope-general", into: dir)
+            model.editingAccount = "sacha"; model.absorbService()
+            windowShot(tab: 1, "service-scope-follows", into: dir)
+            model.editingAccount = nil; model.absorbService()
+            windowShot(tab: 0, "service-scope-mac", into: dir)
+            model.loadDemoService()
             // 0.11 : le compte du parent n'est pas filtré (case « Filtré » décochée).
             model.loadDemoService(unfiltered: ["camille"])
             windowShot(tab: 3, "service-accounts", scrollTo: "protection", keepTop: 372, into: dir)

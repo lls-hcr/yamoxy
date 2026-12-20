@@ -92,6 +92,8 @@ final class AppModel: ObservableObject {
     @Published var setupStep: SetupStep?
     @Published var setupError: String?
     @Published var macAccounts: [MacAccount] = []
+    /// Réglages affichés dans la fenêtre des Réglages : nil = ceux du Mac ; sinon, ceux de ce compte (nom court).
+    @Published var editingAccount: String?
     /// Mac à un seul compte : le service se présente comme « protéger ce Mac en permanence », pas « tous les comptes ».
     var singleAccount: Bool { macAccounts.count == 1 }
     var openServiceSetupHandler: (() -> Void)?

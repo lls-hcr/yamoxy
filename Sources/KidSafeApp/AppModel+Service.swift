@@ -33,7 +33,9 @@ extension AppModel {
         if let s {
             if firefoxLocked != s.firefoxLocked { firefoxLocked = s.firefoxLocked }
         }
-        if let c = reply?.catalog, c != catalog { catalog = c }
+        // Dans les Réglages, le parent peut regarder les réglages propres d'un compte au lieu de ceux du Mac.
+        if let name = editingAccount, !macAccounts.isEmpty, !macAccounts.contains(where: { $0.name == name }) { editingAccount = nil }
+        if let c = editingAccount.flatMap({ reply?.accountCatalogs?[$0] }) ?? reply?.catalog, c != catalog { catalog = c }
         if let l = reply?.lists, l != status { status = l }
     }
 
@@ -59,10 +61,11 @@ extension AppModel {
 
     /// Captures (KIDSAFE_SHOTS_ALERTS) : interface complète branchée sur le service. `on` faux : retour à la 0.9.
     func loadDemoService(_ on: Bool = true, protection: ServiceProtection = .protected, locked: Bool = false,
-                         unfiltered: [String] = []) {
+                         unfiltered: [String] = [], ownRules: [String: Catalog] = [:]) {
         viaService = on
         guard on else { child.active = false; privoxyRunning = true; systemProxyOK = true; return }
-        child.loadDemo(protection: protection, parentMode: !locked, minimalUI: false, catalog: catalog, unfiltered: unfiltered)
+        child.loadDemo(protection: protection, parentMode: !locked, minimalUI: false, catalog: catalog, unfiltered: unfiltered,
+                       ownRules: ownRules)
         absorbService()
     }
 
@@ -96,6 +99,48 @@ extension AppModel {
                 NSSound.beep()
             }
         }
+    }
+
+    // MARK: - Réglages propres à un compte
+
+    /// Comptes qui ont leurs propres listes, domaines et horaires (noms courts).
+    var ownRulesAccounts: Set<String> { Set(viaService ? (child.reply?.accountCatalogs).map { Array($0.keys) } ?? [] : []) }
+
+    /// Le compte affiché dans les Réglages, s'il a ses propres réglages.
+    var editingOwnRules: String? { editingAccount.flatMap { ownRulesAccounts.contains($0) ? $0 : nil } }
+
+    /// Le compte affiché dans les Réglages suit encore les réglages du Mac : rien à modifier pour lui.
+    var editingFollowsMac: Bool { editingAccount != nil && editingOwnRules == nil }
+
+    /// Les Réglages peuvent-ils montrer le choix du compte ? Avec le service, et plusieurs comptes.
+    var canScopeSettings: Bool { viaService && macAccounts.count > 1 }
+
+    func fullName(ofAccount name: String) -> String { macAccounts.first { $0.name == name }?.fullName ?? name }
+
+    /// Choix du compte dont les Réglages montrent les listes, les réseaux sociaux et les domaines.
+    func selectEditingAccount(_ name: String?) {
+        guard name != editingAccount else { return }
+        editingAccount = name
+        lastError = nil
+        absorbService()
+    }
+
+    /// Donne à un compte ses propres réglages : une copie de ceux du Mac, à modifier ensuite.
+    func giveOwnRules(_ name: String) {
+        guard viaService, !ownRulesAccounts.contains(name), let mac = child.reply?.catalog else { return }
+        guard requireUnlock() else { return }
+        guard servicePush(.setAccountCatalog(account: name, catalog: mac)) else { return }
+        child.burst()
+    }
+
+    /// Le compte reprend les réglages du Mac ; les siens sont effacés.
+    func removeOwnRules(_ name: String) {
+        guard viaService, ownRulesAccounts.contains(name) else { return }
+        guard requireUnlock() else { return }
+        guard confirm(title: L("scope.remove.title", fullName(ofAccount: name)), message: L("scope.remove.message"),
+                      ok: L("scope.remove.ok"), style: .warning) else { return }
+        guard servicePush(.setAccountCatalog(account: name, catalog: nil)) else { return }
+        child.burst()
     }
 
     /// Le compte à l'écran n'est pas filtré : choix du parent (« Filtrer ce compte » décoché).
@@ -158,7 +203,9 @@ extension AppModel {
             return false
         }
         guard copy != catalog else { return true }
-        guard servicePush(.setCatalog(copy)) else { return false }
+        // Un compte qui a ses propres réglages est affiché : la modification est pour lui.
+        let request: ServiceRequest = editingOwnRules.map { .setAccountCatalog(account: $0, catalog: copy) } ?? .setCatalog(copy)
+        guard servicePush(request) else { return false }
         if copy.filteringEnabled { child.burst() }   // le service télécharge et réapplique les listes
         return true
     }
