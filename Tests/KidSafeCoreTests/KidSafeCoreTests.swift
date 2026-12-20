@@ -1179,7 +1179,7 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(en.contains("User guide") && en.contains("id=\"uninstall\"") && en.contains("lang=\"en\""))
         // Captures intégrées (une par {{shot:…}}), aucun espace réservé restant.
         for page in [fr, en] {
-            #expect(page.matches(of: /data:image\/(png|jpeg);base64,/).count == 12)
+            #expect(page.matches(of: /data:image\/(png|jpeg);base64,/).count == 15)
             #expect(!page.contains("{{shot:"))
         }
         // Chaque lien du sommaire pointe vers une section existante.
@@ -2514,3 +2514,34 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
     }
 }
 
+@Suite struct AppPresenceWatchTests {
+    /// Suite de relevés (vrai = app présente) → réponses de la veille.
+    private func run(_ presence: [Bool], needed: Int) -> [Bool] {
+        var w = AppPresenceWatch(needed: needed)
+        return presence.map { w.observe(present: $0) }
+    }
+
+    @Test func aBriefAbsenceDuringAnUpdateIsIgnored() {
+        // L'app revient au 4e relevé : le compte repart de zéro, il faut de nouveau quatre absences de suite.
+        #expect(run([true, false, false, true, false, false, false, false], needed: 4)
+                == [false, false, false, false, false, false, false, true])
+    }
+
+    @Test func aRemovedAppIsReportedOnceTheThresholdIsReached() {
+        #expect(run([false, false, false], needed: 2) == [false, true, true])
+        #expect(AppPresenceWatch(needed: 0).needed == 1)
+    }
+
+    @Test func presenceIsReadOnDisk() throws {
+        let app = FileManager.default.temporaryDirectory.appendingPathComponent("presence-\(UUID().uuidString)/Yamoxy.app")
+        defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+        #expect(!AppPresenceWatch.isPresent(app))
+        try FileManager.default.createDirectory(at: app.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
+        #expect(AppPresenceWatch.isPresent(app))   // remplacement en cours : un seul repère suffit
+        try FileManager.default.removeItem(at: app.appendingPathComponent("Contents/MacOS"))
+        try Data().write(to: app.appendingPathComponent("Contents/Info.plist"))
+        #expect(AppPresenceWatch.isPresent(app))
+        try FileManager.default.removeItem(at: app)
+        #expect(!AppPresenceWatch.isPresent(app))
+    }
+}

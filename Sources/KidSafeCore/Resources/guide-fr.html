@@ -40,11 +40,14 @@
 <div class="box tip"><b class="tag">Bon à savoir</b>Par défaut, Yamoxy bloque les contenus pour adultes. Le reste se règle dans <span class="ui">Réglages…</span>.</div>
 <h3>Protéger tous les comptes du Mac</h3>
 <p>Dans un compte administrateur, la fenêtre <span class="ui">Protéger tous les comptes de ce Mac</span> s'ouvre toute seule au premier lancement. Vous la retrouvez ensuite en tête du menu du gecko. Cliquez sur <span class="ui">Installer</span> : macOS demande votre autorisation, une seule fois. Comptez une minute, sans coupure d'internet.</p>
+<figure class="shot">{{shot:setup}}<figcaption>La fenêtre : les comptes du Mac, et ce que chacun verra</figcaption></figure>
 <dl class="kv">
 <dt>Ce que ça change</dt><dd>Le filtre démarre avec le Mac et vaut pour tous les comptes. Il continue quand Yamoxy est fermé. Un compte standard ne peut ni l'arrêter, ni changer le proxy du Mac, ni lire les réglages.</dd>
 <dt>Compte administrateur</dt><dd>Tous les réglages, comme avant. Ils valent pour tout le Mac.</dd>
 <dt>Compte standard (enfant)</dt><dd>Un menu simple : l'état de la protection, et <span class="ui">Mode parent…</span>, qui demande le mot de passe parent pour mettre le filtre en pause ou autoriser un site. Il se reverrouille seul après 5 minutes.</dd>
 </dl>
+<figure class="shot small">{{shot:child-menu}}<figcaption>Le menu dans le compte d'un enfant</figcaption></figure>
+<figure class="shot small">{{shot:parent-mode}}<figcaption>Le Mode parent, avec votre mot de passe</figcaption></figure>
 <div class="box ok"><b class="tag">Vous venez de la 0.9</b>La fenêtre s'ouvre aussi après la mise à jour. Vos réglages sont repris.</div>
 </section>
 
@@ -241,7 +244,7 @@
 <dt>Exclusions</dt><dd>Domaines qui ne passent pas par le filtre (VPN d'entreprise…). Les adresses locales (routeur, NAS, imprimante) vont toujours en direct.</dd>
 <dt>Dépannage</dt><dd>État, dossier, redémarrer ou réinitialiser Privoxy.</dd>
 </dl>
-<figure class="shot">{{shot:advanced}}<figcaption>Port, éditeur de Privoxy, règles personnelles</figcaption></figure>
+<figure class="shot">{{shot:advanced}}<figcaption>Port, éditeur de Privoxy, journal des sites bloqués</figcaption></figure>
 </div>
 <div class="box warn"><b class="tag">Attention</b>Une erreur ici peut couper la connexion ou le filtrage.</div>
 </section>
@@ -298,7 +301,7 @@
 <li>Dans l'app : <span class="ui">Général</span> → <span class="ui">Désinstaller Yamoxy…</span></li>
 </ul>
 <p>Le filtre est retiré, les réglages supprimés, l'app mise à la corbeille. Le mot de passe parent est demandé ; s'il est oublié, celui d'un administrateur du Mac suffit.</p>
-<div class="box warn"><b class="tag">Tous les comptes protégés</b>Ne glissez pas simplement l'app dans la corbeille : le filtre resterait en place. Désinstallez depuis un compte administrateur, par l'une de ces deux façons.</div>
+<div class="box warn"><b class="tag">Tous les comptes protégés</b>Ne glissez pas simplement l'app dans la corbeille : désinstallez depuis un compte administrateur, par l'une de ces deux façons. Si l'app est supprimée autrement, Yamoxy retire de lui-même son filtre au bout d'une minute, pour ne pas couper internet.</div>
 <div class="box ok"><b class="tag">Mise à jour</b>Pas besoin de désinstaller. Remplacez l'app, ou laissez Yamoxy se mettre à jour.</div>
 </section>
 

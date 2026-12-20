@@ -63,3 +63,30 @@ public struct AppVersionWatch: Sendable, Equatable {
             + "/usr/bin/open \(envArgs)\(AppUpdater.shellQuote(app.path))"
     }
 }
+
+/// L'app a été supprimée sans passer par « Désinstaller Yamoxy… » (corbeille, `brew uninstall`). Le service
+/// tourne encore, mais macOS ne pourra plus le démarrer au prochain redémarrage du Mac, alors que le proxy
+/// du Mac pointerait toujours vers lui : plus d'internet dans les navigateurs. Le service se retire donc
+/// de lui-même, une fois l'absence confirmée par plusieurs relevés de suite (une mise à jour remplace l'app
+/// en quelques secondes, sans jamais atteindre ce seuil).
+public struct AppPresenceWatch: Sendable, Equatable {
+    /// Nombre de relevés « absente » de suite avant de conclure.
+    public let needed: Int
+    private var misses = 0
+
+    public init(needed: Int = 4) { self.needed = max(1, needed) }
+
+    /// À appeler régulièrement. Vrai quand l'app est absente depuis `needed` relevés de suite.
+    public mutating func observe(present: Bool) -> Bool {
+        guard !present else { misses = 0; return false }
+        misses += 1
+        return misses >= needed
+    }
+
+    /// L'app est-elle encore à cet endroit ? Un seul de ses deux repères suffit (remplacement en cours).
+    public static func isPresent(_ app: URL) -> Bool {
+        let fm = FileManager.default
+        return fm.fileExists(atPath: app.appendingPathComponent("Contents/Info.plist").path)
+            || fm.fileExists(atPath: app.appendingPathComponent("Contents/MacOS").path)
+    }
+}

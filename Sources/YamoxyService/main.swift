@@ -70,6 +70,9 @@ final class Service: @unchecked Sendable {
     let probeQueue = DispatchQueue(label: "yamoxy.service.probe")
     /// Vrai après une désinstallation : le service attend d'être désinscrit, sans plus rien écrire.
     var uninstalled = false
+    /// App supprimée sans désinstallation (voir `AppPresenceWatch`) : le service s'est retiré de lui-même.
+    var presence = AppPresenceWatch()
+    var removedWithApp = false
     /// Apps d'autres sessions déjà relancées après une mise à jour (une tentative par processus).
     var relaunched: Set<Int32> = []
     /// Version du service sur le disque, pour se relancer après une mise à jour de l'app.
@@ -410,7 +413,8 @@ final class Service: @unchecked Sendable {
     /// Toutes les 15 s : Privoxy relancé s'il s'est arrêté, fin de pause, horaires des réseaux sociaux,
     /// rafraîchissement des listes, proxy du Mac, état publié.
     func tick() {
-        guard !uninstalled else { return }
+        guard !uninstalled else { relaunchIfAppIsBack(); return }
+        if removeIfAppGone() { return }
         // Relevé frais d'abord, à part : Privoxy arrêté → relancé ; proxy du Mac déplacé → remis.
         refreshProbe { [self] in
             guard !uninstalled else { return }
@@ -452,6 +456,32 @@ final class Service: @unchecked Sendable {
             tidySessions()
             restartIfReplaced()
         }
+    }
+
+    /// L'app a disparu sans désinstallation : le service retire le proxy du Mac, laisse le relais sans filtre
+    /// aux programmes déjà ouverts et supprime ses fichiers, comme une désinstallation. Sans cela, le Mac
+    /// redémarrerait avec un proxy pointant vers un service que macOS ne peut plus lancer.
+    func removeIfAppGone() -> Bool {
+        guard presence.observe(present: AppPresenceWatch.isPresent(Bundle.main.bundleURL)) else { return false }
+        log("App supprimée sans désinstallation (\(Bundle.main.bundlePath)) : le service se retire")
+        if let err = uninstall() {
+            // Proxy non retiré : rien n'a été défait, nouvel essai après une nouvelle série de relevés.
+            lastError = err; log(err)
+            presence = AppPresenceWatch()
+            return false
+        }
+        removedWithApp = true
+        quitOtherApps(requestedBy: .max)   // aucune app n'a demandé ce retrait : toutes n'ont plus rien à piloter
+        return true
+    }
+
+    /// Après un tel retrait, le service reste en veille (launchd ne peut pas relancer un programme supprimé).
+    /// L'app est remise au même endroit : il s'arrête, et launchd le relance, neuf, sur cette app.
+    func relaunchIfAppIsBack() {
+        guard removedWithApp, AppPresenceWatch.isPresent(Bundle.main.bundleURL),
+              AppVersionWatch.isLaunchable(Bundle.main.bundleURL, expectedTeam: YamoxyService.teamID) else { return }
+        log("App de retour : le service se relance")
+        exit(0)
     }
 
     /// Relance dans leur session les Yamoxy restés sur une ancienne version, et arrête les Privoxy que la

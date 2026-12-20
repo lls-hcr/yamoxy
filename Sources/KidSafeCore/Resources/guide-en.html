@@ -40,11 +40,14 @@
 <div class="box tip"><b class="tag">Good to know</b>By default, Yamoxy blocks adult content. Everything else is in <span class="ui">Settings…</span>.</div>
 <h3>Protect every account on the Mac</h3>
 <p>In an administrator account, the <span class="ui">Protect every account on this Mac</span> window opens by itself the first time Yamoxy starts. You can find it again at the top of the gecko menu. Click <span class="ui">Install</span>: macOS asks for your approval, once. Allow a minute, with no interruption of the internet connection.</p>
+<figure class="shot">{{shot:setup}}<figcaption>The window: the accounts of the Mac, and what each one will see</figcaption></figure>
 <dl class="kv">
 <dt>What it changes</dt><dd>The filter starts with the Mac and applies to every account. It keeps running when Yamoxy is closed. A standard account cannot stop it, change the Mac's proxy or read the settings.</dd>
 <dt>Administrator account</dt><dd>All the settings, as before. They apply to the whole Mac.</dd>
 <dt>Standard account (child)</dt><dd>A simple menu: the protection status, and <span class="ui">Parent Mode…</span>, which asks for the parent password to pause the filter or allow a site. It locks by itself after 5 minutes.</dd>
 </dl>
+<figure class="shot small">{{shot:child-menu}}<figcaption>The menu in a child's account</figcaption></figure>
+<figure class="shot small">{{shot:parent-mode}}<figcaption>Parent Mode, with your password</figcaption></figure>
 <div class="box ok"><b class="tag">Coming from 0.9</b>The window also opens after the update. Your settings are kept.</div>
 </section>
 
@@ -241,7 +244,7 @@
 <dt>Exclusions</dt><dd>Domains that skip the filter (company VPN…). Local addresses (router, NAS, printer) always go direct.</dd>
 <dt>Troubleshooting</dt><dd>Status, folder, restart or reset Privoxy.</dd>
 </dl>
-<figure class="shot">{{shot:advanced}}<figcaption>Port, Privoxy editor, personal rules</figcaption></figure>
+<figure class="shot">{{shot:advanced}}<figcaption>Port, Privoxy editor, log of blocked sites</figcaption></figure>
 </div>
 <div class="box warn"><b class="tag">Careful</b>A mistake here can cut the connection or the filtering.</div>
 </section>
@@ -298,7 +301,7 @@
 <li>In the app: <span class="ui">General</span> → <span class="ui">Uninstall Yamoxy…</span></li>
 </ul>
 <p>The filter is removed, settings deleted, the app moved to the Trash. The parent password is required; if it's forgotten, a Mac administrator's password is enough.</p>
-<div class="box warn"><b class="tag">All accounts protected</b>Do not just drag the app to the Trash: the filter would stay in place. Uninstall from an administrator account, in one of these two ways.</div>
+<div class="box warn"><b class="tag">All accounts protected</b>Do not just drag the app to the Trash: uninstall from an administrator account, in one of these two ways. If the app is removed another way, Yamoxy takes its filter away by itself after a minute, so the internet connection is not cut.</div>
 <div class="box ok"><b class="tag">Updating</b>No need to uninstall. Replace the app, or let Yamoxy update itself.</div>
 </section>
 
