@@ -156,7 +156,7 @@ struct ServiceSetupView: View {
                     ProgressView(value: Double(step.rawValue) + 0.5, total: Double(total))
                     Text(L("setup.progress", step.rawValue + 1, total, step.title)).font(.callout)
                     if step == .approval {
-                        Text(L("setup.step.approval.detail")).font(.caption).foregroundStyle(.secondary)
+                        Text(L("setup.step.approval.detail", LoginItemsPane.name)).font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }

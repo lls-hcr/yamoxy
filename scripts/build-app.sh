@@ -6,7 +6,7 @@
 # Usage : scripts/build-app.sh [--universal]
 set -eu
 cd "$(dirname "$0")/.."
-VERSION="0.11.1"
+VERSION="0.11.2"
 # Numéro de build : celui de la version, sauf pour une copie d'essai (KIDSAFE_BUILD), que les apps et le
 # service déjà lancés reconnaissent alors comme une mise à jour et relancent.
 BUILD="${KIDSAFE_BUILD:-$VERSION}"
@@ -112,8 +112,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$BUILD</string>
-  <key>CFBundleDevelopmentRegion</key><string>fr</string>
-  <key>CFBundleLocalizations</key><array><string>fr</string><string>en</string></array>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>fr</string></array>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>CFBundleURLTypes</key><array><dict>

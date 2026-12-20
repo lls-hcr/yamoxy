@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "KidSafe",
-    defaultLocalization: "fr",
+    defaultLocalization: "en",
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "KidSafeCore", targets: ["KidSafeCore"]),

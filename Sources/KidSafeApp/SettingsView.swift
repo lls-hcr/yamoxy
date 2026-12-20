@@ -495,7 +495,7 @@ struct GeneralTab: View {
                 Text(L(model.viaService ? "service.login.help" : "app.login.help")).font(.caption).foregroundStyle(.secondary)
                 BlockMessageSetting()
                 if model.loginItemStatus == .requiresApproval {
-                    Problem(text: L("app.login.approvalMessage"))
+                    Problem(text: L("app.login.approvalMessage", LoginItemsPane.name))
                 }
                 Picker(L("app.general.refresh"), selection: Binding(get: { model.catalog.refreshHours }, set: { model.setRefreshHours($0) })) {
                     ForEach(Catalog.refreshChoices, id: \.self) { Text(L("app.refresh.\($0)")).tag($0) }

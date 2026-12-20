@@ -1,6 +1,7 @@
 import Foundation
 
-/// Textes traduits (fr, en) partagés par le cœur, la CLI et l'app.
+/// Textes traduits (fr, en) partagés par le cœur, la CLI et l'app. Un système dans une autre langue (japonais,
+/// allemand…) reçoit l'anglais : c'est la langue de développement déclarée (Package.swift et Info.plist de l'app).
 public enum Localization {
     /// Bundle des ressources de KidSafeCore. Dans le .app, il est copié dans
     /// `Contents/Resources` (emplacement compatible avec la signature du code) ;
@@ -37,7 +38,7 @@ public enum Localization {
     }
 
     public static var currentLanguage: String {
-        forcedLanguage ?? environmentLanguage ?? bundle.preferredLocalizations.first ?? "fr"
+        forcedLanguage ?? environmentLanguage ?? bundle.preferredLocalizations.first ?? "en"
     }
 }
 
@@ -59,4 +60,17 @@ public func formatCount(_ n: Int) -> String {
 public func formatDate(_ date: Date, date dateStyle: Date.FormatStyle.DateStyle = .abbreviated,
                        time timeStyle: Date.FormatStyle.TimeStyle = .shortened) -> String {
     date.formatted(Date.FormatStyle(date: dateStyle, time: timeStyle).locale(Locale(identifier: Localization.currentLanguage)))
+}
+
+/// Réglage de macOS où s'autorise un élément d'ouverture ou un service en arrière-plan (Réglages Système →
+/// Général). Il s'appelle « Ouverture » jusqu'à macOS 14 et « Ouverture et extensions » depuis macOS 15.
+public enum LoginItemsPane {
+    public static func nameKey(osMajor: Int) -> String {
+        osMajor >= 15 ? "macos.loginItems.pane.15" : "macos.loginItems.pane.14"
+    }
+
+    /// Nom du réglage sur ce Mac, dans la langue de l'app.
+    public static var name: String {
+        L(nameKey(osMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion))
+    }
 }

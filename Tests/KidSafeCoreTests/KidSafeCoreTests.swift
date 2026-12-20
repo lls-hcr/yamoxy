@@ -3285,3 +3285,27 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(!scoped.contains("http://") && !scoped.contains("https://"))   // page autonome, aucun appel externe
     }
 }
+
+/// Textes qui dépendent du Mac : langue de repli et nom d'un réglage de macOS.
+@Suite struct SystemWordingTests {
+    init() { Localization.forcedLanguage = "fr" }
+
+    /// Un système ni en français ni en anglais (japonais, allemand…) reçoit l'anglais, pas le français.
+    @Test func theFallbackLanguageIsEnglish() {
+        #expect(Localization.bundle.developmentLocalization == "en")
+    }
+
+    /// macOS 14 dit « Ouverture », macOS 15 et suivants « Ouverture et extensions ».
+    @Test func theLoginItemsSettingIsNamedAsTheMacNamesIt() {
+        defer { Localization.forcedLanguage = "fr" }
+        #expect(LoginItemsPane.nameKey(osMajor: 14) != LoginItemsPane.nameKey(osMajor: 15))
+        #expect(LoginItemsPane.nameKey(osMajor: 27) == LoginItemsPane.nameKey(osMajor: 15))
+        #expect(L(LoginItemsPane.nameKey(osMajor: 14)) == "Ouverture")
+        #expect(L(LoginItemsPane.nameKey(osMajor: 15)) == "Ouverture et extensions")
+        #expect(L("setup.step.approval.detail", L(LoginItemsPane.nameKey(osMajor: 14))) == "Dans Général → Ouverture, activez Yamoxy.")
+        Localization.forcedLanguage = "en"
+        #expect(L(LoginItemsPane.nameKey(osMajor: 14)) == "Login Items")
+        #expect(L("setup.step.approval.detail", L(LoginItemsPane.nameKey(osMajor: 15))) == "In General → Login Items & Extensions, turn on Yamoxy.")
+        #expect(L("app.login.approvalMessage", L(LoginItemsPane.nameKey(osMajor: 14))).contains("General → Login Items, allow"))
+    }
+}

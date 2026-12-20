@@ -753,7 +753,7 @@ final class AppModel: ObservableObject {
         loginItemStatus = SMAppService.mainApp.status
         Self.prefs.set(loginItemStatus.rawValue, forKey: "lastLoginItemStatus")   // changement voulu : pas un événement
         if on, loginItemStatus == .requiresApproval {
-            if confirm(title: L("app.login.approvalTitle"), message: L("app.login.approvalMessage"),
+            if confirm(title: L("app.login.approvalTitle"), message: L("app.login.approvalMessage", LoginItemsPane.name),
                        ok: L("app.login.openSettings"), style: .informational) {
                 SMAppService.openSystemSettingsLoginItems()
             }
