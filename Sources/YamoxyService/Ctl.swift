@@ -129,6 +129,8 @@ func runTidyPlan() -> Never {
     let procs = SessionCleanup.parse(out ?? "")
     print("app : \(exe.path)\nremplacée : \(replaced.map { "\($0)" } ?? "illisible")\nps : \(out?.split(separator: "\n").count ?? -1) lignes, \(procs.count) lues")
     guard let replaced else { exit(1) }
+    let missing = SessionCleanup.sessionsWithoutApp(procs)
+    print("sessions ouvertes sans Yamoxy : \(missing.sorted()), dont comptes standard : \(missing.filter { !YamoxyService.isAdmin(uid: $0) }.sorted())")
     for takeover in [false, true] {
         let plan = SessionCleanup.plan(procs, appExecutable: exe.path, replacedAt: replaced, now: Date(), takeover: takeover,
                                        ownConfig: YamoxyService.supportDir.appendingPathComponent("privoxy/config").path)

@@ -463,7 +463,7 @@ final class Service: @unchecked Sendable {
         if catalog.filteringEnabled, hours > 0, let last = listsAppliedAt, now.timeIntervalSince(last) > Double(hours) * 3600 { reapply() }
         publish()
         if Ctx.isRoot || Ctx.watchesVersion {
-            if Ctx.isRoot, ticks % 2 == 0 { tidySessions() }   // toutes les 30 secondes
+            if Ctx.isRoot { tidySessions() }   // à chaque tic (15 s) : un `ps`, quelques millisecondes
             // À chaque tic : tant que l'ancien service tourne après une mise à jour, la nouvelle app ne peut pas
             // lui parler (macOS refuse : sa signature ne correspond plus au fichier sur le disque).
             restartIfReplaced()
@@ -510,6 +510,13 @@ final class Service: @unchecked Sendable {
 
     /// Relance dans leur session les Yamoxy restés sur une ancienne version, et arrête les Privoxy que la
     /// 0.9 faisait tourner dans les comptes (voir `SessionCleanup`).
+    /// Premier relevé des sessions dès le démarrage : une session de compte standard restée sans Yamoxy
+    /// est rouverte au premier tic, 15 secondes plus tard, au lieu d'attendre deux tics.
+    func noteSessionsWithoutApp() {
+        guard let out = Self.run("/bin/ps", SessionCleanup.psArguments) else { return }
+        sessionsWithoutApp = SessionCleanup.sessionsWithoutApp(SessionCleanup.parse(out))
+    }
+
     func tidySessions() {
         let exe = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/\(Brand.name)")
         guard let replaced = (try? exe.resourceValues(forKeys: [.attributeModificationDateKey]))?.attributeModificationDate,
@@ -872,6 +879,7 @@ func runService() -> Never {
         // Proxy du Mac vérifié dès le démarrage, sans attendre la première minuterie.
         service.refreshProbe { service.syncProxy() }
         service.reapply()
+        if Ctx.isRoot { service.noteSessionsWithoutApp() }
     }
     let timer = DispatchSource.makeTimerSource(queue: service.queue)
     timer.schedule(deadline: .now() + 15, repeating: 15)
