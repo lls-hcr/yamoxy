@@ -2319,6 +2319,32 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(Calendar.current.component(.minute, from: procs[0].started) == 49)
     }
 
+    @Test func standardAccountsKeepTheAppOpen() {
+        let dock = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
+        func p(_ pid: Int32, _ uid: UInt32, _ cmd: String) -> SessionCleanup.Proc { .init(pid: pid, uid: uid, started: t0, command: cmd) }
+        // 501 : parent avec l'app ; 502 : enfant sans app ; 503 : enfant avec une copie de l'app ; 504 : parent sans app ;
+        // 505 : compte sans session graphique.
+        let procs = [p(1, 501, dock), p(2, 501, app), p(3, 502, dock), p(4, 503, dock), p(5, 503, "/Users/Shared/Copie.app/Contents/MacOS/Yamoxy"),
+                     p(6, 504, dock), p(7, 505, "/bin/zsh"), p(8, 0, dock)]
+        #expect(SessionCleanup.sessionsWithoutApp(procs) == [502, 504])
+        func plan(missingBefore: Set<UInt32>) -> [UInt32] {
+            SessionCleanup.plan(procs, appExecutable: app, replacedAt: t0.addingTimeInterval(-3600), now: t0, takeover: true, ownConfig: own,
+                                missingBefore: missingBefore, isStandard: { $0 != 501 && $0 != 504 }).open
+        }
+        #expect(plan(missingBefore: []).isEmpty)              // premier relevé : l'app se relance peut-être d'elle-même
+        #expect(plan(missingBefore: [502, 504]) == [502])     // second relevé : l'enfant seulement, pas le parent
+        #expect(SessionCleanup.openCommand(uid: 502, app: "/Applications/Yamoxy.app")
+                == ["/bin/launchctl", "asuser", "502", "/usr/bin/sudo", "-u", "#502", "/usr/bin/open", "-g", "/Applications/Yamoxy.app"])
+    }
+
+    @Test func anAppLaunchedRightAfterItsInstallIsNotOutdated() {
+        // `ps` tronque à la seconde et macOS retouche les attributs au premier lancement : même seconde, pas de relance.
+        let justLaunched = SessionCleanup.Proc(pid: 20, uid: 501, started: t0.addingTimeInterval(-0.8), command: app)
+        let old = SessionCleanup.Proc(pid: 21, uid: 502, started: t0.addingTimeInterval(-600), command: app)
+        let plan = SessionCleanup.plan([justLaunched, old], appExecutable: app, replacedAt: t0, now: t0.addingTimeInterval(300), takeover: false, ownConfig: own)
+        #expect(plan.relaunch == [old])
+    }
+
     @Test func outdatedAppsAreRelaunchedOnceAfterTheGracePeriod() {
         let old = SessionCleanup.Proc(pid: 10, uid: 502, started: t0.addingTimeInterval(-3600), command: app)
         let fresh = SessionCleanup.Proc(pid: 11, uid: 503, started: t0.addingTimeInterval(30), command: app)

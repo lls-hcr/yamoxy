@@ -20,7 +20,9 @@ public enum SessionCleanup {
         public var relaunch: [Proc] = []
         /// Privoxy de comptes, restés de la 0.9, à arrêter.
         public var stop: [Proc] = []
-        public var isEmpty: Bool { relaunch.isEmpty && stop.isEmpty }
+        /// Comptes standard dont la session est ouverte sans Yamoxy : l'app y est rouverte (voir `sessionsWithoutApp`).
+        public var open: [UInt32] = []
+        public var isEmpty: Bool { relaunch.isEmpty && stop.isEmpty && open.isEmpty }
     }
 
     /// Arguments de `ps` dont `parse` lit la sortie (avec LC_ALL=C).
@@ -64,18 +66,39 @@ public enum SessionCleanup {
         return path.hasPrefix("/Users/") ? path : nil
     }
 
+    /// Programme présent dans toute session graphique ouverte, y compris en arrière-plan (changement rapide d'utilisateur).
+    static let sessionMarker = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
+
+    /// Comptes dont la session graphique est ouverte sans aucun Yamoxy. Dans un compte standard, l'app n'est
+    /// pas un réglage : sans elle, l'enfant n'a ni l'état de la protection, ni le message « site bloqué », ni le
+    /// Mode parent. Elle a pu être fermée par une désinstallation, ou n'avoir jamais été ouverte dans ce compte.
+    public static func sessionsWithoutApp(_ procs: [Proc]) -> Set<UInt32> {
+        let sessions = Set(procs.filter { $0.uid >= 500 && $0.command == sessionMarker }.map(\.uid))
+        let withApp = Set(procs.filter { $0.command.hasSuffix(appSuffix) }.map(\.uid))
+        return sessions.subtracting(withApp)
+    }
+
+    /// - Parameters:
+    ///   - slack: `ps` donne l'heure de lancement à la seconde, et macOS retouche les attributs du programme à
+    ///     son premier lancement : une app lancée juste après sa mise en place n'est pas « ancienne ».
+    ///   - missingBefore: comptes déjà vus sans app au relevé précédent. Il en faut deux de suite pour rouvrir
+    ///     l'app : entre-temps, une app qui se relance d'elle-même (mise à jour) a disparu une seconde.
+    ///   - isStandard: le compte est-il standard (non administrateur) ? Un parent peut quitter Yamoxy.
     public static func plan(_ procs: [Proc], appExecutable: String, replacedAt: Date, now: Date, grace: TimeInterval = 120,
-                            takeover: Bool, ownConfig: String, handled: Set<Int32> = [], keep: Set<Int32> = []) -> Plan {
+                            slack: TimeInterval = 10, takeover: Bool, ownConfig: String, handled: Set<Int32> = [],
+                            keep: Set<Int32> = [], missingBefore: Set<UInt32> = [],
+                            isStandard: (UInt32) -> Bool = { _ in false }) -> Plan {
         var plan = Plan()
         let users = procs.filter { $0.uid != 0 }
-        let outdated = users.filter { $0.command == appExecutable && $0.started < replacedAt }
+        plan.open = sessionsWithoutApp(procs).intersection(missingBefore).filter(isStandard).sorted()
+        let outdated = users.filter { $0.command == appExecutable && $0.started < replacedAt.addingTimeInterval(-slack) }
         if now.timeIntervalSince(replacedAt) >= grace {
             plan.relaunch = outdated.filter { !handled.contains($0.pid) }
         }
         guard takeover else { return plan }
         // Une app d'une autre version (ou d'une autre copie) surveille peut-être encore son Privoxy et le
         // relancerait : on attend que le compte n'ait plus que l'app à jour, ou plus d'app du tout.
-        let busy = Set(users.filter { $0.command.hasSuffix(appSuffix) && ($0.command != appExecutable || $0.started < replacedAt) }.map(\.uid))
+        let busy = Set(users.filter { $0.command.hasSuffix(appSuffix) && ($0.command != appExecutable || outdated.contains($0)) }.map(\.uid))
         plan.stop = users.filter {
             $0.command.contains(legacyPrivoxy) && $0.command.hasPrefix("/Users/") && !$0.command.hasSuffix(" " + ownConfig)
                 && !busy.contains($0.uid) && !keep.contains($0.pid)
@@ -86,5 +109,11 @@ public enum SessionCleanup {
     /// Commande (lancée par root) qui ouvre l'app dans la session de l'utilisateur `uid`.
     public static func relaunchCommand(uid: UInt32, app: String) -> [String] {
         ["/bin/launchctl", "asuser", String(uid), "/usr/bin/sudo", "-u", "#\(uid)", "/usr/bin/open", "-n", app]
+    }
+
+    /// Commande (lancée par root) qui ouvre l'app dans une session où elle ne tourne pas : sans passer au
+    /// premier plan, et sans second exemplaire si elle vient de s'y lancer.
+    public static func openCommand(uid: UInt32, app: String) -> [String] {
+        ["/bin/launchctl", "asuser", String(uid), "/usr/bin/sudo", "-u", "#\(uid)", "/usr/bin/open", "-g", app]
     }
 }

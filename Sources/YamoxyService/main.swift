@@ -83,6 +83,8 @@ final class Service: @unchecked Sendable {
     /// Version du service sur le disque, pour se relancer après une mise à jour de l'app.
     var versionWatch = AppVersionWatch(running: AppVersionWatch.identity(
         version: Ctx.version, build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String))
+    /// Comptes vus sans Yamoxy dans leur session au relevé précédent (voir `SessionCleanup.plan`).
+    var sessionsWithoutApp: Set<UInt32> = []
     /// Un second relevé de la version sur le disque est déjà programmé.
     var recheckPending = false
     var ticks = 0
@@ -461,7 +463,7 @@ final class Service: @unchecked Sendable {
         if catalog.filteringEnabled, hours > 0, let last = listsAppliedAt, now.timeIntervalSince(last) > Double(hours) * 3600 { reapply() }
         publish()
         if Ctx.isRoot || Ctx.watchesVersion {
-            if Ctx.isRoot, ticks % 4 == 0 { tidySessions() }   // toutes les minutes
+            if Ctx.isRoot, ticks % 2 == 0 { tidySessions() }   // toutes les 30 secondes
             // À chaque tic : tant que l'ancien service tourne après une mise à jour, la nouvelle app ne peut pas
             // lui parler (macOS refuse : sa signature ne correspond plus au fichier sur le disque).
             restartIfReplaced()
@@ -520,7 +522,15 @@ final class Service: @unchecked Sendable {
                 .flatMap(PrivoxyConfigEditor.forwardPort(in:)) == port
         }.map(\.pid))
         let plan = SessionCleanup.plan(procs, appExecutable: exe.path, replacedAt: replaced, now: Date(),
-                                       takeover: store.takesOverSystemProxy, ownConfig: configPath, handled: relaunched, keep: relays)
+                                       takeover: store.takesOverSystemProxy, ownConfig: configPath, handled: relaunched, keep: relays,
+                                       missingBefore: sessionsWithoutApp, isStandard: { !YamoxyService.isAdmin(uid: $0) })
+        sessionsWithoutApp = SessionCleanup.sessionsWithoutApp(procs)
+        for uid in plan.open {
+            log("Compte \(uid) : session ouverte sans Yamoxy, app rouverte")
+            let cmd = SessionCleanup.openCommand(uid: uid, app: Bundle.main.bundlePath)
+            _ = Self.run(cmd[0], Array(cmd.dropFirst()))
+            sessionsWithoutApp.remove(uid)   // deux relevés de suite avant un nouvel essai
+        }
         for p in plan.relaunch {
             relaunched.insert(p.pid)
             let cmd = SessionCleanup.relaunchCommand(uid: p.uid, app: Bundle.main.bundlePath)
