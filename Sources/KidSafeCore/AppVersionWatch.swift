@@ -66,7 +66,7 @@ public struct AppVersionWatch: Sendable, Equatable {
 
 /// L'app a été supprimée sans passer par « Désinstaller Yamoxy… » (corbeille, `brew uninstall`). Le service
 /// tourne encore, mais macOS ne pourra plus le démarrer au prochain redémarrage du Mac, alors que le proxy
-/// du Mac pointerait toujours vers lui : plus d'internet dans les navigateurs. Le service se retire donc
+/// du Mac pointerait toujours vers lui : plus d'internet dans les navigateurs. Le service se met donc en veille
 /// de lui-même, une fois l'absence confirmée par plusieurs relevés de suite (une mise à jour remplace l'app
 /// en quelques secondes, sans jamais atteindre ce seuil).
 public struct AppPresenceWatch: Sendable, Equatable {

@@ -70,9 +70,12 @@ final class Service: @unchecked Sendable {
     let probeQueue = DispatchQueue(label: "yamoxy.service.probe")
     /// Vrai après une désinstallation : le service attend d'être désinscrit, sans plus rien écrire.
     var uninstalled = false
-    /// App supprimée sans désinstallation (voir `AppPresenceWatch`) : le service s'est retiré de lui-même.
+    /// App supprimée sans désinstallation (voir `AppPresenceWatch`) : le service s'est mis en veille. Le proxy
+    /// du Mac est retiré, mais les réglages restent sur le disque : si l'app revient, il reprend tel quel.
     var presence = AppPresenceWatch()
-    var removedWithApp = false
+    var suspended = false
+    /// Désinstallé ou en veille : plus de minuterie, plus d'écriture, plus de Privoxy à surveiller.
+    var idle: Bool { uninstalled || suspended }
     /// Apps d'autres sessions déjà relancées après une mise à jour (une tentative par processus).
     var relaunched: Set<Int32> = []
     /// Version du service sur le disque, pour se relancer après une mise à jour de l'app.
@@ -269,7 +272,7 @@ final class Service: @unchecked Sendable {
 
     /// Toutes les 2 s : nouvelles lignes du journal de Privoxy, pour la fenêtre « site bloqué ».
     func pollBlocks() {
-        guard !uninstalled, catalog.notifyBlocked, catalog.filteringEnabled, let installer else { blockNotifier = nil; return }
+        guard !idle, catalog.notifyBlocked, catalog.filteringEnabled, let installer else { blockNotifier = nil; return }
         guard let notifier = blockNotifier else {
             blockNotifier = BlockNotifier(confDir: installer.confDir)
             _ = blockNotifier?.poll()   // se place à la fin du journal : rien d'ancien n'est signalé
@@ -280,7 +283,7 @@ final class Service: @unchecked Sendable {
 
     /// Privoxy s'est arrêté tout seul : relancé tout de suite, sans attendre la minuterie.
     func privoxyDied() {
-        guard !uninstalled, let c = controller, !c.childIsRunning else { return }
+        guard !idle, let c = controller, !c.childIsRunning else { return }
         restarts += 1
         log("Privoxy s'est arrêté : relancé (\(restarts))")
         _ = c.start()
@@ -290,7 +293,7 @@ final class Service: @unchecked Sendable {
     /// Applique les réglages du profil à Privoxy : filtrage actif → listes téléchargées et installées ;
     /// pause ou filtrage désactivé → Privoxy en simple relais.
     func reapply() {
-        guard !uninstalled, let installer else { return }
+        guard !idle, let installer else { return }
         let catalog = self.catalog
         guard catalog.filteringEnabled else {
             do { try engine.pause(catalog, installer: installer); lastError = nil; log("Filtrage en pause") }
@@ -312,6 +315,7 @@ final class Service: @unchecked Sendable {
                 self.applying = false
                 // Désinstallé pendant que les listes s'appliquaient : on efface ce que ce travail a pu recréer.
                 if self.uninstalled { self.removeFiles(); return }
+                if self.suspended { return }
                 if let outcome { self.lastError = outcome; log(outcome) }
                 else { self.listsAppliedAt = Date(); self.lastError = nil; log("Listes appliquées") }
                 if Ctx.isRoot, let dir = self.installer?.confDir { self.secure(dir) }
@@ -413,11 +417,11 @@ final class Service: @unchecked Sendable {
     /// Toutes les 15 s : Privoxy relancé s'il s'est arrêté, fin de pause, horaires des réseaux sociaux,
     /// rafraîchissement des listes, proxy du Mac, état publié.
     func tick() {
-        guard !uninstalled else { relaunchIfAppIsBack(); return }
-        if removeIfAppGone() { return }
+        guard !idle else { relaunchIfAppIsBack(); return }
+        if suspendIfAppGone() { return }
         // Relevé frais d'abord, à part : Privoxy arrêté → relancé ; proxy du Mac déplacé → remis.
         refreshProbe { [self] in
-            guard !uninstalled else { return }
+            guard !idle else { return }
             if let c = controller, !probe.privoxyUp {
                 restarts += 1
                 log("Privoxy ne répond plus : redémarrage (\(restarts))")
@@ -458,27 +462,39 @@ final class Service: @unchecked Sendable {
         }
     }
 
-    /// L'app a disparu sans désinstallation : le service retire le proxy du Mac, laisse le relais sans filtre
-    /// aux programmes déjà ouverts et supprime ses fichiers, comme une désinstallation. Sans cela, le Mac
-    /// redémarrerait avec un proxy pointant vers un service que macOS ne peut plus lancer.
-    func removeIfAppGone() -> Bool {
+    /// L'app a disparu sans désinstallation (corbeille, `brew uninstall`) : le service se met en veille. Sans
+    /// cela, le Mac redémarrerait avec un proxy pointant vers un service que macOS ne peut plus lancer.
+    func suspendIfAppGone() -> Bool {
         guard presence.observe(present: AppPresenceWatch.isPresent(Bundle.main.bundleURL)) else { return false }
-        log("App supprimée sans désinstallation (\(Bundle.main.bundlePath)) : le service se retire")
-        if let err = uninstall() {
+        log("App supprimée sans désinstallation (\(Bundle.main.bundlePath)) : le service se met en veille")
+        if let err = suspend() {
             // Proxy non retiré : rien n'a été défait, nouvel essai après une nouvelle série de relevés.
             lastError = err; log(err)
             presence = AppPresenceWatch()
             return false
         }
-        removedWithApp = true
-        quitOtherApps(requestedBy: .max)   // aucune app n'a demandé ce retrait : toutes n'ont plus rien à piloter
+        quitOtherApps(requestedBy: .max)   // aucune app n'a demandé cette veille : toutes n'ont plus rien à piloter
         return true
     }
 
-    /// Après un tel retrait, le service reste en veille (launchd ne peut pas relancer un programme supprimé).
-    /// L'app est remise au même endroit : il s'arrête, et launchd le relance, neuf, sur cette app.
+    /// Veille : le proxy du Mac est retiré et Privoxy laisse sa place, sur le même port, au relais sans filtre.
+    /// Rien n'est effacé ni modifié sur le disque (réglages, mot de passe parent, listes) : ce n'est pas une
+    /// désinstallation, que seul un parent peut demander.
+    func suspend() -> String? {
+        if Ctx.isRoot, SystemStatus.systemProxyPointsTo(endpoint),
+           let err = SystemStatus.setSystemProxy(endpoint, enable: false, prompt: nil) {
+            return "Veille : proxy du Mac non retiré (\(err))"
+        }
+        leaveRelay()
+        suspended = true
+        log("Veille : proxy du Mac retiré, réglages gardés")
+        return nil
+    }
+
+    /// En veille, le service reste en mémoire (launchd ne peut pas relancer un programme supprimé). L'app est
+    /// remise au même endroit : il s'arrête, launchd le relance sur cette app, et il reprend avec ses réglages.
     func relaunchIfAppIsBack() {
-        guard removedWithApp, AppPresenceWatch.isPresent(Bundle.main.bundleURL),
+        guard suspended, AppPresenceWatch.isPresent(Bundle.main.bundleURL),
               AppVersionWatch.isLaunchable(Bundle.main.bundleURL, expectedTeam: YamoxyService.teamID) else { return }
         log("App de retour : le service se relance")
         exit(0)
@@ -555,7 +571,7 @@ final class Service: @unchecked Sendable {
     }
 
     func publish() {
-        guard !uninstalled else { return }
+        guard !idle else { return }
         do { try YamoxyService.write(currentStatus(), in: Ctx.dir) } catch { log("État non publié : \(error)") }
     }
 
@@ -574,7 +590,7 @@ final class Service: @unchecked Sendable {
             }
             for effect in result.effects {
                 // Après une désinstallation, le service n'écrit plus rien.
-                if uninstalled { break }
+                if idle { break }
                 switch effect {
                 case .save: save()
                 case .reapply, .refreshLists: reapply()
@@ -602,7 +618,7 @@ final class Service: @unchecked Sendable {
                     else { quitOtherApps(requestedBy: client.uid) }
                 }
             }
-            if !result.effects.isEmpty, !uninstalled { publish() }
+            if !result.effects.isEmpty, !idle { publish() }
         } else {
             reply = logic.reply(client: client, session: session, at: Date(), error: .invalid)
         }
@@ -671,14 +687,14 @@ final class Service: @unchecked Sendable {
                                                       templates: install.appendingPathComponent("templates"),
                                                       port: port, dir: Self.relayDir) else {
             old?.stop(timeout: 2)
-            log("Désinstallation : relais non préparé, Privoxy arrêté")
+            log("Relais non préparé, Privoxy arrêté")
             return
         }
         if Ctx.isRoot { relay.extraArguments = ["--user", YamoxyService.privoxyUser] }
         old?.stop(timeout: 2)
         log(relay.start(timeout: 4)
-            ? "Désinstallation : relais sans filtre laissé sur le port \(port), jusqu'au redémarrage du Mac"
-            : "Désinstallation : relais non démarré sur le port \(port)")
+            ? "Relais sans filtre laissé sur le port \(port), jusqu'au redémarrage du Mac"
+            : "Relais non démarré sur le port \(port)")
     }
 
     /// Arrête le relais resté d'une désinstallation. Renvoie son port une fois libre, pour que le service le
