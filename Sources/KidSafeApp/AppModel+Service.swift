@@ -15,6 +15,7 @@ extension AppModel {
         viaService = true
         child.interval = 5
         child.onChange = { [weak self] in self?.absorbService() }
+        child.onBlock = { BlockSplash.shared.show(.init(site: $0.site, reason: $0.reason, key: $0.key)) }
         child.start(minimalUI: false)
     }
 

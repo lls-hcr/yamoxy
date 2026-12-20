@@ -31,6 +31,12 @@ final class ServiceLink: ObservableObject {
     var onChange: () -> Void = {}
     /// Secondes entre deux lectures de l'état.
     var interval: TimeInterval = 10
+    /// Appelé quand le service signale un site bloqué à montrer (fenêtre « site bloqué »).
+    var onBlock: (BlockAlert) -> Void = { _ in }
+    private var alertTimer: Timer?
+    /// Rien d'antérieur au lancement de l'app, ni deux fois le même blocage.
+    private var lastAlert = Date()
+    private var alertPending = false
 
     /// Interface minimale seulement : à qui appartient le Privoxy du proxy du Mac quand ce n'est pas celui du
     /// service (un Yamoxy 0.9 d'un autre compte filtre encore). Lu en arrière-plan, jamais pendant l'affichage.
@@ -51,6 +57,26 @@ final class ServiceLink: ObservableObject {
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh(); self?.onTick() }
+        }
+        alertTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.pollBlockAlert() }
+        }
+    }
+
+    /// Le journal des blocages appartient au service : c'est lui qui dit s'il y a un site bloqué à montrer à ce
+    /// compte. Une seule demande à la fois, et aucune tant que le service ne répond pas.
+    private func pollBlockAlert() {
+        guard !demo, reachable, reply != nil, !alertPending else { return }
+        alertPending = true
+        let client = connection()
+        queue.async {
+            let alert = (try? client.send(.recentBlock, timeout: 3).get())?.recentBlock
+            Task { @MainActor in
+                self.alertPending = false
+                guard let alert, alert.at > self.lastAlert else { return }
+                self.lastAlert = alert.at
+                self.onBlock(alert)
+            }
         }
     }
 
@@ -94,6 +120,7 @@ final class ServiceLink: ObservableObject {
             var kept = r
             kept.blocks = nil
             kept.monitor = nil
+            kept.recentBlock = nil
             let changed = !Self.same(reply, kept) || !reachable
             failures = 0
             reachable = true

@@ -28,6 +28,9 @@ public enum ServiceRequest: Codable, Sendable, Equatable {
     case clearBlockLog
     /// Compteurs de Privoxy et état des listes.
     case monitor
+    /// Le dernier site bloqué, pour la fenêtre « site bloqué ». Autorisé pour tout compte, mais le service ne
+    /// répond qu'à l'app du compte qui est à l'écran, et seulement pour un blocage tout récent.
+    case recentBlock
     /// Reprendre les réglages d'un compte qui utilisait Yamoxy 0.9 (une seule fois, avant que le service
     /// ne gère le proxy du Mac). Le mot de passe parent de ce compte est repris s'il n'y en a pas encore.
     case importLegacy(Catalog)
@@ -78,6 +81,8 @@ public struct ServiceReply: Codable, Sendable, Equatable {
     public var blocks: [BlockLog.Entry]?
     /// Réponse à `monitor` (remplie par le service).
     public var monitor: ServiceMonitor?
+    /// Réponse à `recentBlock` (remplie par le service) : nil s'il n'y a rien à montrer à ce compte.
+    public var recentBlock: BlockAlert?
 
     public init(error: ServiceError?, hasPassword: Bool, canModify: Bool, retryAfter: Date?, profileName: String,
                 catalog: Catalog?, status: YamoxyService.Status?, blocks: [BlockLog.Entry]? = nil, monitor: ServiceMonitor? = nil,
@@ -258,6 +263,10 @@ public struct ServiceLogic: Sendable {
         case .clearBlockLog:
             guard canModify(client: client, session: session, at: now) else { return done(denial(client)) }
             return done(nil, [.clearLog])
+
+        case .recentBlock:
+            // Pas d'historique : un seul site, tout récent, et pour le compte à l'écran (décidé par le service).
+            return done()
 
         case .monitor:
             // Des compteurs, pas d'historique : un compte administrateur peut les lire même verrouillé.

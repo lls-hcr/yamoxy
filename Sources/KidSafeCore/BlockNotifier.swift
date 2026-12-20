@@ -1,6 +1,27 @@
 import Darwin
 import Foundation
 
+/// Un blocage à montrer dans la fenêtre « site bloqué » : ce que le service transmet à l'app.
+public struct BlockAlert: Codable, Sendable, Equatable {
+    public var site: String
+    public var reason: String
+    public var key: String
+    public var at: Date
+    public init(site: String, reason: String, key: String, at: Date) { self.site = site; self.reason = reason; self.key = key; self.at = at }
+
+    /// Durée pendant laquelle un blocage peut encore être montré.
+    public static let freshness: TimeInterval = 20
+
+    /// Le journal de Privoxy mêle les requêtes de tous les comptes. Un blocage n'est donc transmis qu'à l'app du
+    /// compte qui est à l'écran (c'est presque toujours lui qui vient d'ouvrir le site), et seulement s'il est
+    /// tout récent : une app en arrière-plan, ou lancée plus tard, n'apprend rien.
+    public static func visible(_ alert: BlockAlert?, to uid: UInt32, consoleUID: UInt32?, now: Date) -> BlockAlert? {
+        guard let alert, let consoleUID, consoleUID == uid else { return nil }
+        let age = now.timeIntervalSince(alert.at)
+        return age >= 0 && age < freshness ? alert : nil
+    }
+}
+
 /// Notifications « site bloqué » : lit les nouvelles lignes du journal de Privoxy et choisit
 /// celles qui méritent d'être montrées. Les blocages invisibles (publicité, pistage, règles
 /// de base de Privoxy) sont ignorés, et un même site n'est signalé qu'une fois par période.

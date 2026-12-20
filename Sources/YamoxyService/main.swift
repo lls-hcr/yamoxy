@@ -1,6 +1,7 @@
 import Foundation
 import KidSafeCore
 import Security
+import SystemConfiguration
 
 // Service système de Yamoxy (0.10) : lancé par launchd en tant que root, au démarrage du Mac, avant toute
 // session. Il fait tourner UN Privoxy pour tout le Mac, sous l'utilisateur `nobody`, avec les réglages du
@@ -46,6 +47,10 @@ final class Service: @unchecked Sendable {
     var applyAgain = false
     var lastError: String?
     var lastBlockedServiceIDs: Set<String> = []
+    /// Fenêtre « site bloqué » : le service lit le journal de Privoxy (réservé à root et à Privoxy) et garde le
+    /// dernier blocage à signaler, pour l'app du compte à l'écran.
+    var blockNotifier: BlockNotifier?
+    var recentBlock: BlockAlert?
     /// Exclusions du proxy posées en dernier sur le Mac.
     var pushedBypass: [String]?
     /// Un réglage du proxy du Mac est en cours (voir `syncProxy`).
@@ -240,6 +245,26 @@ final class Service: @unchecked Sendable {
             return hash
         }
         return try? Data(contentsOf: url)
+    }
+
+    /// Compte dont la session est à l'écran (nil à la fenêtre d'ouverture de session). Hors root (dossier de
+    /// test), le compte qui a lancé le service.
+    static func consoleUID() -> UInt32? {
+        guard Ctx.isRoot else { return getuid() }
+        var uid: uid_t = 0
+        guard let name = SCDynamicStoreCopyConsoleUser(nil, &uid, nil) as String?, name != "loginwindow" else { return nil }
+        return uid
+    }
+
+    /// Toutes les 2 s : nouvelles lignes du journal de Privoxy, pour la fenêtre « site bloqué ».
+    func pollBlocks() {
+        guard !uninstalled, catalog.notifyBlocked, catalog.filteringEnabled, let installer else { blockNotifier = nil; return }
+        guard let notifier = blockNotifier else {
+            blockNotifier = BlockNotifier(confDir: installer.confDir)
+            _ = blockNotifier?.poll()   // se place à la fin du journal : rien d'ancien n'est signalé
+            return
+        }
+        if let m = notifier.poll() { recentBlock = BlockAlert(site: m.site, reason: m.reason, key: m.key, at: Date()) }
     }
 
     /// Privoxy s'est arrêté tout seul : relancé tout de suite, sans attendre la minuterie.
@@ -502,7 +527,11 @@ final class Service: @unchecked Sendable {
         if let request = try? ServiceReply.decoder.decode(ServiceRequest.self, from: data) {
             let result = logic.handle(request, client: client, session: &session)
             reply = result.reply
-            if case .status = request {} else {
+            switch request {
+            case .status: break
+            case .recentBlock:   // lu toutes les 2 s par chaque app : pas de ligne au journal
+                reply.recentBlock = BlockAlert.visible(recentBlock, to: client.uid, consoleUID: Self.consoleUID(), now: Date())
+            default:
                 log("Demande \(Self.name(request)) du compte \(client.uid) : \(reply.error?.rawValue ?? "ok")")
             }
             for effect in result.effects {
@@ -558,6 +587,7 @@ final class Service: @unchecked Sendable {
         case .blockLog: return "blockLog"
         case .clearBlockLog: return "clearBlockLog"
         case .monitor: return "monitor"
+        case .recentBlock: return "recentBlock"
         case .importLegacy: return "importLegacy"
         case .uninstall: return "uninstall"
         }
@@ -616,6 +646,9 @@ final class Service: @unchecked Sendable {
                     let ids = Set(arg.split(separator: ",").map(String.init))
                     for i in c.categories.indices { c.categories[i].enabled = ids.contains(c.categories[i].id) }
                     request = .setCatalog(c)
+                case "recent":
+                    let a = BlockAlert.visible(recentBlock, to: getuid(), consoleUID: Self.consoleUID(), now: Date())
+                    log("Test : dernier blocage à montrer : \(a.map { "\($0.site) (\($0.reason))" } ?? "aucun")")
                 case "relaunch": log("Test : fin du service, Privoxy reste en marche"); exit(0)
                 default: log("Test : commande inconnue « \(cmd) »")
                 }
@@ -691,6 +724,10 @@ func runService() -> Never {
     timer.schedule(deadline: .now() + 15, repeating: 15)
     timer.setEventHandler { service.tick() }
     timer.resume()
+    let blockTimer = DispatchSource.makeTimerSource(queue: service.queue)
+    blockTimer.schedule(deadline: .now() + 5, repeating: 2, leeway: .milliseconds(500))
+    blockTimer.setEventHandler { service.pollBlocks() }
+    blockTimer.resume()
 
     // Dossier de test (hors root) : pas de XPC. Les mêmes demandes arrivent par l'entrée standard, une par ligne.
     if !Ctx.isRoot { Thread.detachNewThread { service.readTestCommands() } }
@@ -704,7 +741,7 @@ func runService() -> Never {
         listener.resume()
         xpc = (listener, delegate)
     }
-    withExtendedLifetime((signalSources, timer, xpc)) { dispatchMain() }
+    withExtendedLifetime((signalSources, timer, blockTimer, xpc)) { dispatchMain() }
 }
 
 runService()

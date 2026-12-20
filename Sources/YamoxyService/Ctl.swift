@@ -79,6 +79,9 @@ func runCtl() -> Never {
         case "log": show(cmd, client.send(.blockLog(limit: Int(arg) ?? 5)))
         case "clear-log": show(cmd, client.send(.clearBlockLog))
         case "monitor": show(cmd, client.send(.monitor))
+        case "recent":
+            let r = try? client.send(.recentBlock).get()
+            print("recent: \(r?.recentBlock.map { "\($0.site) (\($0.reason))" } ?? "aucun")")
         case "import":
             // Reprise des réglages d'un compte en 0.9 : chemin de son catalog.json.
             if let legacy = try? Catalog.load(from: URL(fileURLWithPath: arg)) { show(cmd, client.send(.importLegacy(legacy))) }

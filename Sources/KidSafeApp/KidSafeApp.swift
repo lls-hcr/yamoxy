@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Compte standard, service système installé : interface minimale, rien d'autre ne démarre.
         if AppModel.childMode {
             model.child.onTick = { [weak model] in model?.relaunchIfReplaced() }
+            model.child.onBlock = { BlockSplash.shared.show(.init(site: $0.site, reason: $0.reason, key: $0.key)) }
             model.child.start()
             return
         }

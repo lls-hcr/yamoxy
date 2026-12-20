@@ -2379,3 +2379,44 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(try fm.contentsOfDirectory(atPath: dst.path).allSatisfy { !$0.hasPrefix(".") })
     }
 }
+
+@Suite struct BlockAlertTests {
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    private var alert: BlockAlert { BlockAlert(site: "exemple-adulte.test", reason: "Adultes", key: "exemple-adulte.test", at: t0) }
+
+    /// Le journal de Privoxy mêle tous les comptes : un blocage n'est montré qu'au compte à l'écran, et tout de suite.
+    @Test func onlyTheOnScreenAccountSeesAFreshBlock() {
+        #expect(BlockAlert.visible(alert, to: 502, consoleUID: 502, now: t0.addingTimeInterval(3)) == alert)
+        // Session en arrière-plan : rien, même si le blocage vient d'arriver.
+        #expect(BlockAlert.visible(alert, to: 501, consoleUID: 502, now: t0.addingTimeInterval(3)) == nil)
+        // Fenêtre d'ouverture de session : aucun compte à l'écran.
+        #expect(BlockAlert.visible(alert, to: 502, consoleUID: nil, now: t0.addingTimeInterval(3)) == nil)
+        // Trop ancien : une app lancée plus tard n'apprend rien de ce qui a été bloqué avant.
+        #expect(BlockAlert.visible(alert, to: 502, consoleUID: 502, now: t0.addingTimeInterval(BlockAlert.freshness + 1)) == nil)
+        #expect(BlockAlert.visible(nil, to: 502, consoleUID: 502, now: t0) == nil)
+    }
+
+    /// La demande est permise à un compte enfant, verrouillé ou non : elle ne donne ni réglages ni historique.
+    @Test func aChildMayAskButLearnsNoSettings() {
+        var store = ProfileStore.fresh(catalog: .default, name: "Ce Mac")
+        store.parentPassword = PasswordHash.make("secret", iterations: 1000)
+        var l = ServiceLogic(store: store)
+        var s = ServiceSession()
+        let r = l.handle(.recentBlock, client: ServiceClientInfo(uid: 502, isAdmin: false), session: &s, at: t0)
+        #expect(r.reply.error == nil)
+        #expect(r.effects.isEmpty)
+        #expect(r.reply.catalog == nil)
+        #expect(r.reply.blocks == nil)
+        #expect(r.reply.recentBlock == nil)   // rempli par le service seulement, selon le compte à l'écran
+    }
+
+    /// Une réponse d'un service plus ancien, sans ce champ, se lit toujours.
+    @Test func repliesWithoutTheFieldStillDecode() throws {
+        let reply = ServiceReply(error: nil, hasPassword: false, canModify: false, retryAfter: nil, profileName: "Ce Mac",
+                                 catalog: nil, status: nil)
+        var json = try #require(try JSONSerialization.jsonObject(with: ServiceReply.encoder.encode(reply)) as? [String: Any])
+        json.removeValue(forKey: "recentBlock")
+        let back = try ServiceReply.decoder.decode(ServiceReply.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(back.recentBlock == nil)
+    }
+}
