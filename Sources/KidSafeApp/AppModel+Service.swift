@@ -411,6 +411,7 @@ extension AppModel {
     /// Transmet au service les comptes à ne pas filtrer, choisis avant l'installation. Une seule fois.
     private func applySetupChoice() {
         let names = Set(Self.prefs.stringArray(forKey: Self.setupUnfilteredKey) ?? []).union(setupUnfiltered)
+        NSLog("Yamoxy : choix de l'installation transmis au filtre, %d compte(s) sans filtre", names.count)
         for name in names.sorted() where macAccounts.isEmpty || macAccounts.contains(where: { $0.name == name }) {
             _ = child.call(.setAccountFiltered(account: name, filtered: false))
         }
@@ -487,6 +488,8 @@ extension AppModel {
         setupError = nil
         if setupUnfiltered.isEmpty { Self.prefs.removeObject(forKey: Self.setupUnfilteredKey) }
         else { Self.prefs.set(setupUnfiltered.sorted(), forKey: Self.setupUnfilteredKey) }
+        // Trace sans nom de compte, pour vérifier après coup que le choix de la fenêtre a bien été gardé.
+        NSLog("Yamoxy : installation demandée, %d compte(s) sur %d laissé(s) sans filtre", setupUnfiltered.count, macAccounts.count)
         let daemon = ServiceControl.daemon
         do { try daemon.register() } catch {
             // « Operation not permitted » : l'approbation manque encore, c'est le cas normal.

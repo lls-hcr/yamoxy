@@ -144,18 +144,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// donne son autorisation dans Réglages Système, et montre ensuite la progression.
     func showServiceSetup() {
         if setupPanel == nil {
-            let p = NSPanel(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            p.contentViewController = NSHostingController(rootView: ServiceSetupView(close: { [weak self] in self?.setupPanel?.close() })
-                                                            .environmentObject(model))
-            p.isReleasedWhenClosed = false
-            p.hidesOnDeactivate = false
-            p.level = .floating
+            let p = Self.makeSetupPanel(model: model, close: { [weak self] in self?.setupPanel?.close() })
             p.center()
             setupPanel = p
         }
         setupPanel?.title = Brand.name
         NSApp.activate(ignoringOtherApps: true)
         setupPanel?.makeKeyAndOrderFront(nil)
+    }
+
+    static func makeSetupPanel(model: AppModel, close: @escaping () -> Void) -> NSPanel {
+        let p = NSPanel(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        p.contentViewController = NSHostingController(rootView: ServiceSetupView(close: close).environmentObject(model))
+        p.isReleasedWhenClosed = false
+        p.hidesOnDeactivate = false
+        p.level = .floating
+        return p
     }
 
     private func applyPin(_ pinned: Bool) {

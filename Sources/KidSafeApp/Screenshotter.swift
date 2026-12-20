@@ -88,6 +88,14 @@ struct Screenshotter {
                 model.setupStep = step
                 shoot(AnyView(ServiceSetupView()), "setup-\(step)", width: 520, into: dir)
             }
+            // La vraie fenêtre garde la même instance d'un bout à l'autre : elle doit suivre la hauteur du contenu.
+            panelShot(from: .settings, to: .done, "setup-panel-done", into: dir)
+            // Comme au vrai premier lancement : la fenêtre s'ouvre avant que les comptes soient lus.
+            let loaded = model.macAccounts
+            model.macAccounts = []
+            panelShot(from: nil, to: nil, "setup-panel-offer", accountsAfter: Array(loaded.prefix(2)), into: dir)
+            panelShot(from: .settings, to: .done, "setup-panel-done-two", into: dir)
+            model.macAccounts = loaded
             model.setupStep = .handover
             model.setupError = L("service.refused")
             shoot(AnyView(ServiceSetupView()), "setup-error", width: 520, into: dir)
@@ -145,6 +153,26 @@ struct Screenshotter {
 
     /// Fenêtre de réglages complète, comme une capture de l'écran : barre de titre, onglets, pied de page,
     /// coins arrondis. `keepTop` : hauteur gardée (en points, depuis le haut), pour une seule section.
+    /// Fenêtre d'installation construite comme la vraie (AppDelegate.showServiceSetup), ouverte sur une étape
+    /// puis passée à une autre : la capture montre la fenêtre telle qu'elle reste, sans la recréer.
+    private func panelShot(from: SetupStep?, to: SetupStep?, _ name: String, accountsAfter: [MacAccount]? = nil, into dir: URL) {
+        model.setupStep = from
+        let p = AppDelegate.makeSetupPanel(model: model, close: {})
+        p.appearance = NSAppearance(named: .aqua)
+        p.makeKeyAndOrderFront(nil)
+        p.setFrameOrigin(NSPoint(x: -4000, y: -4000))
+        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+        model.setupStep = to
+        if let accountsAfter { model.macAccounts = accountsAfter }
+        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+        if let frame = p.contentView?.superview, let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) {
+            frame.display()
+            frame.cacheDisplay(in: frame.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(name + ".png"))
+        }
+        p.orderOut(nil)
+    }
+
     private func windowShot(tab: Int, _ name: String, scrollTo: String? = nil, keepTop: CGFloat? = nil, backToMac: Bool = false, into dir: URL) {
         // Même construction que la vraie fenêtre (AppDelegate.showSettings).
         let controller = NSHostingController(rootView: SettingsView(selection: TabChoice(tab), generalScrollTarget: scrollTo).environmentObject(model)

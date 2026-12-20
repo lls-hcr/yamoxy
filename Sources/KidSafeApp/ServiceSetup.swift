@@ -110,10 +110,14 @@ struct ServiceSetupView: View {
                     Button(L("service.offer.install")) { model.startServiceInstall() }
                         .keyboardShortcut(.defaultAction).disabled(!model.canOfferService)
                 case .done?:
-                    if !model.scopedAccounts.isEmpty {
+                    // Des comptes d'enfants : la suite logique est de les régler, c'est le bouton principal.
+                    if model.scopedAccounts.isEmpty {
+                        Button(L("setup.close")) { close() }.keyboardShortcut(.defaultAction)
+                    } else {
+                        Button(L("setup.close")) { close() }.keyboardShortcut(.cancelAction)
                         Button(L("setup.accounts.settings")) { close(); model.openAccountSettings() }
+                            .keyboardShortcut(.defaultAction)
                     }
-                    Button(L("setup.close")) { close() }.keyboardShortcut(.defaultAction)
                 default:
                     if model.setupError != nil {
                         Button(L("setup.retry")) { model.retryServiceSetup() }.keyboardShortcut(.defaultAction)
