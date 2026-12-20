@@ -49,6 +49,10 @@ final class AppModel: ObservableObject {
 
     /// Développement : KIDSAFE_SUPPORT_DIR et KIDSAFE_PRIVOXY_CONF isolent l'app de la vraie configuration.
     static let env = ProcessInfo.processInfo.environment
+    /// Une fenêtre modale (alerte, saisie) est-elle ouverte ? `NSApp` vaut nil tant que NSApplication n'existe
+    /// pas : sur macOS 14, SwiftUI crée ce modèle avant elle, et son init fait déjà un passage de la minuterie.
+    /// Lire `NSApp.modalWindow` à ce moment plantait l'app au lancement (0.10.0 à 0.11.0).
+    static var modalWindowOpen: Bool { NSApp?.modalWindow != nil }
     private var pendingApply: Task<Void, Never>?
     /// Un changement du parent attend d'être appliqué : après l'application, Privoxy est
     /// redémarré pour couper les connexions déjà ouvertes vers les sites désormais bloqués.
@@ -377,7 +381,7 @@ final class AppModel: ObservableObject {
         if viaService {
             // Le service s'occupe du filtrage ; il reste à l'app sa relance après mise à jour et ses propres rappels.
             relaunchIfReplaced()
-            if protectionOfferPending, NSApp.modalWindow == nil, !uninstalling {
+            if protectionOfferPending, !Self.modalWindowOpen, !uninstalling {
                 protectionOfferPending = false
                 offerProtection()
             }
@@ -404,7 +408,7 @@ final class AppModel: ObservableObject {
         }
         if heartbeatStarted { Heartbeat.beat(heartbeatFile, now: now) }
         relaunchIfReplaced()
-        if protectionOfferPending, NSApp.modalWindow == nil, !uninstalling {
+        if protectionOfferPending, !Self.modalWindowOpen, !uninstalling {
             protectionOfferPending = false
             offerProtection()
         }
@@ -1122,7 +1126,7 @@ final class AppModel: ObservableObject {
     /// L'app a été mise à jour depuis un autre compte du Mac : cette session tourne encore sur l'ancienne
     /// version. On relance la nouvelle sans rien retirer : le filtrage reste en place pendant la relance.
     func relaunchIfReplaced() {
-        guard !relaunching, !isInstallingUpdate, !uninstalling, NSApp.modalWindow == nil else { return }
+        guard !relaunching, !isInstallingUpdate, !uninstalling, !Self.modalWindowOpen else { return }
         let app = Bundle.main.bundleURL
         guard versionWatch.observe(disk: AppVersionWatch.diskIdentity(of: app)) else { return }
         let team = launchTeamID

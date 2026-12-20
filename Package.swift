@@ -19,5 +19,6 @@ let package = Package(
         .executableTarget(name: "KidSafeUninstaller", dependencies: ["KidSafeCore"]),
         .executableTarget(name: "YamoxyService", dependencies: ["KidSafeCore"]),
         .testTarget(name: "KidSafeCoreTests", dependencies: ["KidSafeCore"]),
+        .testTarget(name: "KidSafeAppTests", dependencies: ["KidSafeApp"]),
     ]
 )
