@@ -108,6 +108,7 @@ struct Screenshotter {
             model.loadDemoService(ownRules: ["lou": lou])
             model.editingAccount = "lou"; model.absorbService()
             windowShot(tab: 0, "service-scope-lists", into: dir)
+            shoot(AnyView(MonitorView().background(Color(nsColor: .windowBackgroundColor))), "monitor-accounts", width: 340, into: dir)
             windowShot(tab: 2, "service-scope-domains", into: dir)
             model.editingAccount = "sacha"; model.absorbService()
             windowShot(tab: 0, "service-scope-follows", into: dir)

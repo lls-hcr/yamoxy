@@ -54,6 +54,12 @@ struct MonitorView: View {
             .controlSize(.large)
             .padding(.top, 10)
             .disabled(model.monitorBusy)
+            // Plusieurs comptes : les chiffres d'ici valent pour tout le Mac ; le détail par compte est dans la page.
+            if model.viaService, model.macAccounts.count > 1 {
+                Text(L("mon.details.accounts")).font(.caption2).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
+            }
         }
         .padding(16)
         .frame(width: 340)

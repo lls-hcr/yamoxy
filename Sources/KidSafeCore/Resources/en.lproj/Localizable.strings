@@ -478,6 +478,7 @@ Language: the system's, or KIDSAFE_LANG=fr|en.";
 "mon.unavailable" = "Privoxy isn't responding: counters unavailable.";
 "mon.pin" = "Keep on top";
 "mon.details" = "Detailed View";
+"mon.details.accounts" = "These figures are for the whole Mac. Detailed View shows the blocks of each account.";
 "mon.enableLog.title" = "Turn on the blocked sites log?";
 "mon.enableLog.message" = "The monitor uses it to show the last block, charts and tables. Only blocks are recorded, on this Mac only, and the log is cleared above 5 MB.";
 "mon.enableLog.ok" = "Turn On";
