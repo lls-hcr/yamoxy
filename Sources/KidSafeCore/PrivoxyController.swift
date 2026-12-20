@@ -19,9 +19,25 @@ public final class PrivoxyController: @unchecked Sendable {
     public private(set) var mode: Mode = .none
     /// Arguments ajoutés avant le fichier de configuration (ex. `--user nobody` pour le service système).
     public var extraArguments: [String] = []
-    /// Vrai tant que le Privoxy lancé par ce contrôleur tourne.
-    public var childIsRunning: Bool { lock.lock(); defer { lock.unlock() }; return child?.isRunning ?? false }
+    /// Service système : Privoxy est lancé dans son propre groupe de processus, pour survivre à une relance du
+    /// service (mise à jour, plantage) ; au démarrage, un Privoxy déjà en marche avec notre fichier de
+    /// configuration est repris tel quel au lieu d'être relancé. Internet n'est alors jamais coupé.
+    public var detached = false
+    /// Appelé (hors de tout verrou) quand le Privoxy suivi s'arrête sans que `stop()` l'ait demandé.
+    public var onUnexpectedExit: (@Sendable () -> Void)?
+    /// Vrai tant que le Privoxy lancé (ou repris) par ce contrôleur tourne.
+    public var childIsRunning: Bool {
+        lock.lock(); defer { lock.unlock() }
+        if let pid = childPID { return kill(pid, 0) == 0 }
+        return child?.isRunning ?? false
+    }
+    /// Vrai si le dernier `start()` a repris un Privoxy déjà en marche.
+    public private(set) var adopted = false
     private var child: Process?
+    /// Privoxy lancé en mode détaché, ou repris : suivi par son numéro de processus.
+    private var childPID: pid_t?
+    private var exitWatch: DispatchSourceProcess?
+    private var stopping = false
     private let lock = NSLock()
 
     public init(binary: URL?, configFile: URL, host: String, port: Int, useLaunchAgent: Bool = true) {
@@ -41,7 +57,15 @@ public final class PrivoxyController: @unchecked Sendable {
     @discardableResult
     public func start(timeout: TimeInterval = 8) -> Bool {
         lock.lock(); defer { lock.unlock() }
+        adopted = false
         if isListening {
+            if detached, childPID == nil, let pid = Self.listenerPID(port: port),
+               Self.command(of: pid)?.hasSuffix(" " + configFile.path) == true {
+                // Notre Privoxy, resté en marche pendant la relance du service : on le reprend.
+                childPID = pid; mode = .child; adopted = true
+                watchExit(of: pid)
+                return true
+            }
             if case .none = mode { mode = (useLaunchAgent ? loadedLabel() : nil).map { .launchd($0) } ?? .external }
             return true
         }
@@ -55,6 +79,12 @@ public final class PrivoxyController: @unchecked Sendable {
             if waitUntil(listening: true, timeout: timeout) { mode = .launchd(label); return true }
         }
         guard let binary, FileManager.default.isExecutableFile(atPath: binary.path) else { return false }
+        if detached {
+            guard let pid = spawnDetached(binary) else { return false }
+            childPID = pid; mode = .child
+            watchExit(of: pid)
+            return waitUntil(listening: true, timeout: timeout)
+        }
         let p = Process()
         p.executableURL = binary
         p.arguments = ["--no-daemon"] + extraArguments + [configFile.path]
@@ -73,20 +103,25 @@ public final class PrivoxyController: @unchecked Sendable {
     public func stop(timeout: TimeInterval = 5) {
         lock.lock(); defer { lock.unlock() }
         if case .none = mode, isListening { mode = (useLaunchAgent ? loadedLabel() : nil).map { .launchd($0) } ?? .external }
+        stopping = true
+        defer { stopping = false }
+        exitWatch?.cancel(); exitWatch = nil
         switch mode {
         case .child:
             // Pas de waitUntilExit : Privoxy a été lancé depuis un autre fil d'exécution et la
             // notification de fin n'arrive jamais sur celui qui attend (l'app restait bloquée en quittant).
             // On envoie le signal directement, puis on vérifie que le port est libéré.
-            if let pid = child?.processIdentifier, pid > 0 {
+            if let pid = childPID ?? child?.processIdentifier, pid > 0 {
                 // Privoxy n'a rien à sauvegarder : court délai pour un arrêt propre, puis arrêt immédiat.
                 kill(pid, SIGTERM)
                 if !waitUntil(listening: false, timeout: 0.6) {
                     kill(pid, SIGKILL)
                     _ = waitUntil(listening: false, timeout: timeout)
                 }
+                if childPID != nil { var status: Int32 = 0; _ = waitpid(pid, &status, WNOHANG) }
             }
             child = nil
+            childPID = nil
         case .launchd(let label):
             // KeepAlive : un simple kill le relancerait ; bootout décharge le service.
             _ = run("/bin/launchctl", ["bootout", "gui/\(getuid())/\(label)"])
@@ -114,27 +149,86 @@ public final class PrivoxyController: @unchecked Sendable {
         return start()
     }
 
+    // MARK: - Privoxy détaché (service système)
+
+    /// Lance Privoxy dans son propre groupe de processus, sans hériter des fichiers ouverts du service.
+    /// launchd arrête, à la fin d'un service, les processus restés dans son groupe : celui-ci n'en fait pas partie.
+    private func spawnDetached(_ binary: URL) -> pid_t? {
+        let dir = configFile.deletingLastPathComponent()
+        let logFile = BlockLog.logFile(confDir: dir)
+        try? FileManager.default.createDirectory(at: logFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var attr: posix_spawnattr_t?
+        posix_spawnattr_init(&attr)
+        defer { posix_spawnattr_destroy(&attr) }
+        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        posix_spawnattr_setpgroup(&attr, 0)
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0)
+        // Comme en mode normal : le journal de Privoxy (sortie d'erreur) en ajout à la fin de log/logfile.
+        posix_spawn_file_actions_addopen(&actions, 2, logFile.path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+        posix_spawn_file_actions_addchdir_np(&actions, dir.path)
+        let args = [binary.path, "--no-daemon"] + extraArguments + [configFile.path]
+        var argv: [UnsafeMutablePointer<CChar>?] = args.map { strdup($0) } + [nil]
+        defer { argv.forEach { free($0) } }
+        var env: [UnsafeMutablePointer<CChar>?] = [strdup("PATH=/usr/bin:/bin:/usr/sbin:/sbin"), nil]
+        defer { env.forEach { free($0) } }
+        var pid: pid_t = 0
+        guard posix_spawn(&pid, binary.path, &actions, &attr, &argv, &env) == 0, pid > 0 else { return nil }
+        return pid
+    }
+
+    /// Prévient dès que ce Privoxy s'arrête tout seul, pour qu'il soit relancé sans attendre la minuterie.
+    private func watchExit(of pid: pid_t) {
+        exitWatch?.cancel()
+        let src = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .userInitiated))
+        src.setEventHandler { [weak self] in
+            guard let self else { return }
+            var status: Int32 = 0
+            _ = waitpid(pid, &status, WNOHANG)
+            self.lock.lock()
+            let mine = self.childPID == pid && !self.stopping
+            if mine { self.childPID = nil; self.mode = .none; self.exitWatch?.cancel(); self.exitWatch = nil }
+            self.lock.unlock()
+            if mine { self.onUnexpectedExit?() }
+        }
+        src.resume()
+        exitWatch = src
+    }
+
     // MARK: -
 
-    /// Ligne de commande du programme qui écoute sur ce port (pour savoir si c'est notre Privoxy).
-    public static func listenerCommand(port: Int) -> String? {
+    /// Numéro du processus qui écoute sur ce port.
+    public static func listenerPID(port: Int) -> pid_t? {
         let lsof = Process()
         lsof.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
         lsof.arguments = ["-nP", "-t", "-iTCP:\(port)", "-sTCP:LISTEN"]
         let out = Pipe(); lsof.standardOutput = out; lsof.standardError = FileHandle.nullDevice
         guard (try? lsof.run()) != nil else { return nil }
         let pid = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            .split(separator: "\n").first.map(String.init)
+            .split(separator: "\n").first.flatMap { pid_t($0) }
         lsof.waitUntilExit()
-        guard let pid else { return nil }
+        return pid
+    }
+
+    /// Ligne de commande d'un processus.
+    public static func command(of pid: pid_t) -> String? {
         let ps = Process()
         ps.executableURL = URL(fileURLWithPath: "/bin/ps")
-        ps.arguments = ["-o", "command=", "-p", pid]
+        ps.arguments = ["-o", "command=", "-p", "\(pid)"]
         let o2 = Pipe(); ps.standardOutput = o2; ps.standardError = FileHandle.nullDevice
         guard (try? ps.run()) != nil else { return nil }
         let cmd = String(decoding: o2.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         ps.waitUntilExit()
-        return cmd.trimmingCharacters(in: .whitespacesAndNewlines)
+        let t = cmd.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
+    }
+
+    /// Ligne de commande du programme qui écoute sur ce port (pour savoir si c'est notre Privoxy).
+    public static func listenerCommand(port: Int) -> String? {
+        listenerPID(port: port).flatMap(command(of:))
     }
 
     public static func isListening(host: String, port: Int) -> Bool {

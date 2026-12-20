@@ -1,5 +1,6 @@
 import Foundation
 import KidSafeCore
+import Security
 
 // Service système de Yamoxy (0.10) : lancé par launchd en tant que root, au démarrage du Mac, avant toute
 // session. Il fait tourner UN Privoxy pour tout le Mac, sous l'utilisateur `nobody`, avec les réglages du
@@ -197,6 +198,10 @@ final class Service: @unchecked Sendable {
             port = BundledPrivoxy.portRange.reversed().first { !PrivoxyController.isListening(host: "127.0.0.1", port: $0) } ?? 8199
         }
         do {
+            // Le programme Privoxy déjà installé : s'il change avec cette version, un Privoxy resté en marche
+            // doit être relancé pour l'utiliser. Sinon il est repris tel quel, sans coupure.
+            let installedBinary = BundledPrivoxy.installDir(supportDir: Ctx.dir).appendingPathComponent("bin/privoxy")
+            let before = Self.codeIdentity(installedBinary)
             guard let inst = try BundledPrivoxy.prepare(bundle: .main, supportDir: Ctx.dir, port: port) else {
                 lastError = "Privoxy introuvable dans l'app"; log(lastError!); return
             }
@@ -206,12 +211,44 @@ final class Service: @unchecked Sendable {
             let c = PrivoxyController(binary: inst.privoxyBinary, configFile: inst.configFile, host: "127.0.0.1",
                                       port: port, useLaunchAgent: false)
             if Ctx.isRoot { c.extraArguments = ["--user", YamoxyService.privoxyUser] }
+            c.detached = true
+            c.onUnexpectedExit = { [weak self] in self?.queue.async { self?.privoxyDied() } }
             controller = c
-            if c.start() { lastError = nil; log("Privoxy démarré sur le port \(port)") }
-            else { lastError = "Privoxy ne démarre pas"; log(lastError!) }
+            guard c.start() else { lastError = "Privoxy ne démarre pas"; log(lastError!); return }
+            lastError = nil
+            if c.adopted, before != nil, before != Self.codeIdentity(installedBinary) {
+                log("Privoxy a changé avec cette version : relancé")
+                _ = c.restart()
+            } else if c.adopted {
+                log("Privoxy déjà en marche sur le port \(port) : repris sans coupure")
+            } else {
+                log("Privoxy démarré sur le port \(port)")
+            }
         } catch {
             lastError = "Préparation de Privoxy : \(error.localizedDescription)"; log(lastError!)
         }
+    }
+
+    /// Identité du code d'un programme signé (son « cdhash »). Deux constructions de l'app signent le même
+    /// Privoxy avec un horodatage différent : les fichiers diffèrent, le code non. Sans signature : le contenu.
+    static func codeIdentity(_ url: URL) -> Data? {
+        var code: SecStaticCode?
+        var info: CFDictionary?
+        if SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
+           SecCodeCopySigningInformation(code, [], &info) == errSecSuccess,
+           let hash = (info as? [String: Any])?[kSecCodeInfoUnique as String] as? Data {
+            return hash
+        }
+        return try? Data(contentsOf: url)
+    }
+
+    /// Privoxy s'est arrêté tout seul : relancé tout de suite, sans attendre la minuterie.
+    func privoxyDied() {
+        guard !uninstalled, let c = controller, !c.childIsRunning else { return }
+        restarts += 1
+        log("Privoxy s'est arrêté : relancé (\(restarts))")
+        _ = c.start()
+        refreshProbe()
     }
 
     /// Applique les réglages du profil à Privoxy : filtrage actif → listes téléchargées et installées ;
@@ -419,8 +456,8 @@ final class Service: @unchecked Sendable {
     func restartIfReplaced() {
         guard versionWatch.observe(disk: AppVersionWatch.diskVersion(of: Bundle.main.bundleURL)),
               AppVersionWatch.isLaunchable(Bundle.main.bundleURL, expectedTeam: YamoxyService.teamID) else { return }
-        log("Nouvelle version sur le disque : le service se relance")
-        controller?.stop(timeout: 2)
+        // Privoxy reste en marche : la nouvelle version du service le reprend, internet n'est pas coupé.
+        log("Nouvelle version sur le disque : le service se relance, Privoxy reste en marche")
         exit(0)
     }
 
@@ -556,6 +593,37 @@ final class Service: @unchecked Sendable {
         try? FileManager.default.removeItem(at: Ctx.dir)
     }
 
+    /// Tests seulement (dossier de test, hors root) : `pause 30`, `resume`, `block d`, `unblock d`, `refresh`,
+    /// `lists a,b`, `restart`, `relaunch` (fin du service comme après une mise à jour : Privoxy reste en marche).
+    func readTestCommands() {
+        let me = ServiceClientInfo(uid: getuid(), isAdmin: true)
+        var session = ServiceSession()
+        while let line = readLine() {
+            let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
+            guard let cmd = parts.first else { continue }
+            let arg = parts.count > 1 ? parts[1] : ""
+            queue.sync {
+                var c = catalog
+                var request: ServiceRequest?
+                switch cmd {
+                case "pause": c.filteringEnabled = false; c.pausedUntil = Date().addingTimeInterval(Double(arg) ?? 30); request = .setCatalog(c)
+                case "resume": c.filteringEnabled = true; c.pausedUntil = nil; request = .setCatalog(c)
+                case "block": if !c.blockedDomains.contains(arg) { c.blockedDomains.append(arg) }; request = .setCatalog(c)
+                case "unblock": c.blockedDomains.removeAll { $0 == arg }; request = .setCatalog(c)
+                case "refresh": request = .refreshLists
+                case "restart": request = .restartPrivoxy
+                case "lists":   // listes cochées, par identifiant : `lists ads,adult,security`
+                    let ids = Set(arg.split(separator: ",").map(String.init))
+                    for i in c.categories.indices { c.categories[i].enabled = ids.contains(c.categories[i].id) }
+                    request = .setCatalog(c)
+                case "relaunch": log("Test : fin du service, Privoxy reste en marche"); exit(0)
+                default: log("Test : commande inconnue « \(cmd) »")
+                }
+                if let request, let data = try? ServiceReply.encoder.encode(request) { _ = handle(data, client: me, session: &session) }
+            }
+        }
+    }
+
     func shutdown() {
         log("Arrêt du service")
         controller?.stop(timeout: 2)
@@ -623,6 +691,9 @@ func runService() -> Never {
     timer.schedule(deadline: .now() + 15, repeating: 15)
     timer.setEventHandler { service.tick() }
     timer.resume()
+
+    // Dossier de test (hors root) : pas de XPC. Les mêmes demandes arrivent par l'entrée standard, une par ligne.
+    if !Ctx.isRoot { Thread.detachNewThread { service.readTestCommands() } }
 
     // XPC : seulement pour le vrai service (le nom Mach est déclaré dans son fichier launchd).
     var xpc: (NSXPCListener, Listener)?

@@ -68,6 +68,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/fr.lproj" "$APP/Contents
 cp "$BIN/Yamoxy" "$APP/Contents/MacOS/Yamoxy"
 cp "$BIN/yamoxy-blocklist" "$APP/Contents/MacOS/yamoxy-blocklist"
 # Service système (0.10) : déclaré à macOS par SMAppService.daemon depuis Contents/Library/LaunchDaemons.
+# ProcessType « Interactive » : tout le trafic web du Mac passe par le Privoxy de ce service. En « Background »,
+# macOS le bridait (priorité 4) : chaque demande 3 à 4 fois plus lente, et des blocages de plusieurs secondes
+# quand le Mac était occupé.
 cp "$BIN/YamoxyService" "$APP/Contents/MacOS/YamoxyService"
 mkdir -p "$APP/Contents/Library/LaunchDaemons"
 cat > "$APP/Contents/Library/LaunchDaemons/app.kidsafe.KidSafe.service.plist" <<SVC
@@ -81,7 +84,7 @@ cat > "$APP/Contents/Library/LaunchDaemons/app.kidsafe.KidSafe.service.plist" <<
   <key>MachServices</key><dict><key>app.kidsafe.KidSafe.service</key><true/></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>ProcessType</key><string>Background</string>
+  <key>ProcessType</key><string>Interactive</string>
   <key>StandardErrorPath</key><string>/Library/Logs/Yamoxy-service.log</string>
 </dict>
 </plist>

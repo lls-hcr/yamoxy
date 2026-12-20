@@ -2351,3 +2351,31 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(plan(takeover: true, [service, tom]).stop == [tom])   // plus d'app dans ce compte : Privoxy orphelin
     }
 }
+
+@Suite struct ReplaceWithoutGapTests {
+    /// Le filtre du service reste en marche pendant une mise à jour : ses fichiers sont remplacés sans jamais
+    /// manquer, et un dossier est mis à jour fichier par fichier (les fichiers disparus de la source sont retirés).
+    @Test func filesAndFoldersAreReplacedInPlace() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("yamoxy-replace-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let src = root.appendingPathComponent("src"), dst = root.appendingPathComponent("dst")
+        try fm.createDirectory(at: src.appendingPathComponent("templates"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: dst.appendingPathComponent("templates"), withIntermediateDirectories: true)
+        try "nouveau".write(to: src.appendingPathComponent("default.action"), atomically: true, encoding: .utf8)
+        try "ancien".write(to: dst.appendingPathComponent("default.action"), atomically: true, encoding: .utf8)
+        try "page".write(to: src.appendingPathComponent("templates/blocked"), atomically: true, encoding: .utf8)
+        try "vieille page".write(to: dst.appendingPathComponent("templates/blocked"), atomically: true, encoding: .utf8)
+        try "à retirer".write(to: dst.appendingPathComponent("templates/obsolete"), atomically: true, encoding: .utf8)
+
+        try BundledPrivoxy.replace(dst.appendingPathComponent("default.action"), with: src.appendingPathComponent("default.action"))
+        try BundledPrivoxy.replace(dst.appendingPathComponent("templates"), with: src.appendingPathComponent("templates"))
+        try BundledPrivoxy.replace(dst.appendingPathComponent("trust"), with: src.appendingPathComponent("default.action"))
+
+        #expect(try String(contentsOf: dst.appendingPathComponent("default.action"), encoding: .utf8) == "nouveau")
+        #expect(try String(contentsOf: dst.appendingPathComponent("templates/blocked"), encoding: .utf8) == "page")
+        #expect(try String(contentsOf: dst.appendingPathComponent("trust"), encoding: .utf8) == "nouveau")
+        #expect(!fm.fileExists(atPath: dst.appendingPathComponent("templates/obsolete").path))
+        #expect(try fm.contentsOfDirectory(atPath: dst.path).allSatisfy { !$0.hasPrefix(".") })
+    }
+}

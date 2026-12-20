@@ -93,8 +93,7 @@ public enum BundledPrivoxy {
 
         if !upToDate {
             // Binaire : copie sans quarantaine, sinon macOS pourrait refuser de le lancer.
-            try? fm.removeItem(at: bin)
-            try fm.copyItem(at: srcBin, to: bin)
+            try replace(bin, with: srcBin)
             removexattr(bin.path, "com.apple.quarantine", 0)
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.path)
 
@@ -162,9 +161,29 @@ public enum BundledPrivoxy {
         ([preferred] + Array(portRange)).first { !PrivoxyController.isListening(host: "127.0.0.1", port: $0) }
     }
 
-    private static func replace(_ dst: URL, with src: URL) throws {
-        try? FileManager.default.removeItem(at: dst)
-        try FileManager.default.copyItem(at: src, to: dst)
+    /// Remplace `dst` sans jamais le laisser absent, même un instant : le Privoxy du service reste en marche
+    /// pendant une mise à jour, et il s'arrête s'il ne trouve plus un de ses fichiers (ou répond « 500 » sans
+    /// son modèle de page). Fichier : copie à côté puis renommage. Dossier : fichier par fichier.
+    static func replace(_ dst: URL, with src: URL) throws {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: src.path, isDirectory: &isDir) else { throw CocoaError(.fileNoSuchFile) }
+        if isDir.boolValue {
+            try fm.createDirectory(at: dst, withIntermediateDirectories: true)
+            let names = try fm.contentsOfDirectory(atPath: src.path)
+            for name in names { try replace(dst.appendingPathComponent(name), with: src.appendingPathComponent(name)) }
+            for old in (try? fm.contentsOfDirectory(atPath: dst.path)) ?? [] where !names.contains(old) {
+                try? fm.removeItem(at: dst.appendingPathComponent(old))
+            }
+            return
+        }
+        let tmp = dst.deletingLastPathComponent().appendingPathComponent(".\(dst.lastPathComponent).nouveau-\(getpid())")
+        try? fm.removeItem(at: tmp)
+        try fm.copyItem(at: src, to: tmp)
+        if rename(tmp.path, dst.path) != 0 {
+            try? fm.removeItem(at: tmp)
+            throw CocoaError(.fileWriteUnknown)
+        }
     }
 }
 
