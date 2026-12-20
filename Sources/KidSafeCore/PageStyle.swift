@@ -91,6 +91,8 @@ public enum PageStyle {
     .split figure.shot img{max-width:min(100%,420px)}
     figure.shot.small img{max-width:min(100%,280px)}
     figure.shot.wide img{max-width:min(100%,620px)}
+    .pair{display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-start;gap:8px 28px;margin:6px 0 4px}
+    .pair figure.shot{flex:0 1 280px}
     .split{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:28px;align-items:start;margin:6px 0 4px}
     #zoom{position:fixed;inset:0;z-index:50;background:rgba(8,12,14,.84);display:grid;place-items:center;padding:3vh 3vw;cursor:zoom-out}
     #zoom[hidden]{display:none}
