@@ -232,17 +232,24 @@ public final class PrivoxyController: @unchecked Sendable {
     }
 
     public static func isListening(host: String, port: Int) -> Bool {
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { return false }
-        defer { close(fd) }
         var addr = sockaddr_in()
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = in_port_t(UInt16(port).bigEndian)
         guard inet_pton(AF_INET, host == "localhost" ? "127.0.0.1" : host, &addr.sin_addr) == 1 else { return false }
-        let r = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        // Une connexion interrompue par un signal (fin d'un processus enfant, par exemple) n'est pas un refus :
+        // on réessaie, pour ne pas déclarer libre un port qui écoute.
+        for _ in 0..<3 {
+            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            guard fd >= 0 else { return false }
+            let r = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+            }
+            let interrupted = r != 0 && errno == EINTR
+            close(fd)
+            if r == 0 { return true }
+            if !interrupted { return false }
         }
-        return r == 0
+        return false
     }
 
     private func waitUntil(listening: Bool, timeout: TimeInterval) -> Bool {

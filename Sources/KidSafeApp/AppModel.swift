@@ -1072,7 +1072,11 @@ final class AppModel: ObservableObject {
                 if firstLaunch {
                     // Activée : on s'en souvient. Annulée ou refusée : on ne redemande pas à chaque lancement.
                     self.proxyWanted = ok && err == nil
-                    if ok && err == nil { self.notice(L("app.welcome.enabled")) }
+                    if ok && err == nil {
+                        self.notice(L("app.welcome.enabled"))
+                        // Compte administrateur : la protection de tous les comptes est proposée dans la foulée.
+                        self.offerServiceOnce()
+                    }
                     else if ok, let err, !err.contains("-128") { self.lastError = L("app.error.proxy", err) }
                 } else if err != nil {
                     self.lastError = L("app.error.proxyAuto")

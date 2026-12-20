@@ -74,17 +74,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.openMonitorHandler = { [weak self] in self?.showMonitor() }
         model.monitorPinHandler = { [weak self] pinned in self?.applyPin(pinned) }
         model.openServiceSetupHandler = { [weak self] in self?.showServiceSetup() }
-        // Mise à jour depuis la 0.9, compte administrateur : le service est présenté une fois, d'office.
-        // (Première installation : rien de plus au lancement, l'offre est en tête du menu.)
+        // Compte administrateur : le service est présenté une fois, d'office. Mise à jour depuis la 0.9 : au
+        // lancement. Première installation : juste après le message de bienvenue (voir AppModel.startUp).
         let upgraded = AppModel.prefs.object(forKey: "proxyWanted") != nil
         model.startUp()
-        if upgraded, model.canOfferService, ProcessInfo.processInfo.environment["KIDSAFE_SUPPORT_DIR"] == nil,
-           !AppModel.prefs.bool(forKey: AppModel.offerSeenKey) {
-            // Noté seulement une fois la fenêtre affichée : une app quittée dans ses premières secondes la représentera.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                AppModel.prefs.set(true, forKey: AppModel.offerSeenKey)
-                self?.model.showServiceSetup()
-            }
+        if upgraded {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.model.offerServiceOnce() }
         }
         // Diagnostic (KIDSAFE_MONITOR_SELFTEST) : lit les compteurs depuis l'app, les affiche et quitte.
         if ProcessInfo.processInfo.environment["KIDSAFE_MONITOR_SELFTEST"] != nil {

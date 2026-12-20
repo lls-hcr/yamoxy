@@ -150,6 +150,8 @@ if serviceStatus != nil || serviceClean {
         while p.isRunning && Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
         if p.isRunning { p.terminate() } else { break }
     }
+    // L'app lancée pour cette commande a recréé son dossier de réglages : on le retire de nouveau.
+    KidSafeUninstaller.removeSettings(paths: paths)
 }
 if !toTrash.isEmpty {
     var done = false

@@ -2422,6 +2422,14 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
 }
 
 @Suite struct ServiceRemovalTests {
+    /// Après la désinscription du service, l'outil retire de nouveau le dossier de réglages que l'app a recréé :
+    /// seulement ce dossier-là quand il n'est pas celui du compte (essais), jamais ceux d'un autre.
+    @Test func settingsFolderOfATestCopyIsTheOnlyOneRemoved() {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("yamoxy-reglages-\(UUID().uuidString)")
+        #expect(KidSafeUninstaller.settingsDirs(paths: KidSafePaths(supportDir: dir)) == [dir])
+        #expect(KidSafeUninstaller.settingsDirs(paths: .user).first == KidSafePaths.user.supportDir)
+    }
+
     /// L'outil du .dmg arrête le service avant tout (sinon il remettrait le proxy), puis son Privoxy, puis son dossier.
     @Test func rootCommandsStopTheServiceFirstAndOnlyTouchItsOwnFolder() throws {
         let commands = try #require(ServiceRemoval.rootCommands(dir: URL(fileURLWithPath: "/Library/Application Support/Yamoxy")))

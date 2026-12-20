@@ -334,6 +334,16 @@ extension AppModel {
         openServiceSetupHandler?()
     }
 
+    /// Présente la fenêtre d'office, une seule fois par compte : au premier lancement après le message de
+    /// bienvenue, ou au lancement qui suit une mise à jour depuis la 0.9. Ensuite, l'offre reste en tête du menu.
+    func offerServiceOnce() {
+        guard canOfferService, ProcessInfo.processInfo.environment["KIDSAFE_SUPPORT_DIR"] == nil,
+              !Self.prefs.bool(forKey: Self.offerSeenKey) else { return }
+        // Noté seulement une fois la fenêtre affichée : une app quittée dans ses premières secondes la représentera.
+        Self.prefs.set(true, forKey: Self.offerSeenKey)
+        showServiceSetup()
+    }
+
     /// Posé quand le parent accepte l'installation du service ; la reprise se fait au lancement suivant.
     static let adoptPendingKey = "serviceAdoptPending"
     /// La fenêtre a déjà été présentée d'office une fois dans ce compte.

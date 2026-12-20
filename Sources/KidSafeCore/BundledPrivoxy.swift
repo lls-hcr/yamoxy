@@ -289,10 +289,7 @@ public enum KidSafeUninstaller {
         }
         // Privoxy intégré (lancé par l'app) : arrêté par son chemin, jamais un autre Privoxy.
         // Le dossier de l'app, et celui de KidSafe s'il est resté (ancien nom).
-        var dirs = [paths.supportDir]
-        if paths.supportDir == KidSafePaths.user.supportDir {
-            dirs += KidSafePaths.allExisting.map(\.supportDir).filter { $0 != paths.supportDir }
-        }
+        let dirs = settingsDirs(paths: paths)
         for dir in dirs {
             let bin = BundledPrivoxy.installDir(supportDir: dir).appendingPathComponent("bin/privoxy").path
             run("/usr/bin/pkill", ["-U", "\(getuid())", "-f", bin])
@@ -302,6 +299,22 @@ public enum KidSafeUninstaller {
         for dir in dirs { try? FileManager.default.removeItem(at: dir) }
         UserDefaults.standard.removePersistentDomain(forName: bundleID)
         return nil
+    }
+
+    /// Les dossiers de réglages que `perform` supprime : celui de l'app, et celui de KidSafe s'il est resté.
+    public static func settingsDirs(paths: KidSafePaths) -> [URL] {
+        var dirs = [paths.supportDir]
+        if paths.supportDir == KidSafePaths.user.supportDir {
+            dirs += KidSafePaths.allExisting.map(\.supportDir).filter { $0 != paths.supportDir }
+        }
+        return dirs
+    }
+
+    /// À rappeler après avoir relancé l'app le temps d'une commande (désinscription du service) : en démarrant,
+    /// elle recrée son dossier avec des réglages par défaut. Ne touche ni au proxy ni aux processus.
+    public static func removeSettings(paths: KidSafePaths) {
+        for dir in settingsDirs(paths: paths) { try? FileManager.default.removeItem(at: dir) }
+        UserDefaults.standard.removePersistentDomain(forName: bundleID)
     }
 
     private static func run(_ tool: String, _ args: [String]) {

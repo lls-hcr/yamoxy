@@ -198,15 +198,18 @@ final class Service: @unchecked Sendable {
         // Réinstallation avant un redémarrage du Mac : le relais sans filtre laissé par la désinstallation est
         // arrêté, et son port repris, pour que les programmes qui l'ont mémorisé soient de nouveau filtrés.
         let relayPort = stopUninstallRelay()
+        let why: String
         if let current, isOurs(port: current) || !PrivoxyController.isListening(host: "127.0.0.1", port: current) {
-            port = current
-        } else if let relayPort, !PrivoxyController.isListening(host: "127.0.0.1", port: relayPort) {
-            port = relayPort
+            port = current; why = "celui du lancement précédent"
+        } else if let relayPort {
+            port = relayPort; why = "repris au relais de désinstallation"
         } else if store.takesOverSystemProxy {
-            port = BundledPrivoxy.freePort(preferred: BundledPrivoxy.port) ?? BundledPrivoxy.port
+            port = BundledPrivoxy.freePort(preferred: BundledPrivoxy.port) ?? BundledPrivoxy.port; why = "premier libre"
         } else {
             port = BundledPrivoxy.portRange.reversed().first { !PrivoxyController.isListening(host: "127.0.0.1", port: $0) } ?? 8199
+            why = "premier libre en haut de la plage"
         }
+        log("Port \(port) : \(why) (réglages : \(current.map(String.init) ?? "aucun"), relais : \(relayPort.map(String.init) ?? "aucun"))")
         do {
             // Le programme Privoxy déjà installé : s'il change avec cette version, un Privoxy resté en marche
             // doit être relancé pour l'utiliser. Sinon il est repris tel quel, sans coupure.
@@ -648,25 +651,39 @@ final class Service: @unchecked Sendable {
             : "Désinstallation : relais non démarré sur le port \(port)")
     }
 
-    /// Arrête le relais resté d'une désinstallation et renvoie son port.
+    /// Arrête le relais resté d'une désinstallation. Renvoie son port une fois libre, pour que le service le
+    /// reprenne : les programmes qui ont mémorisé cette adresse (ceux qui lisent le proxy à leur lancement)
+    /// perdraient internet si le service s'installait ailleurs.
     func stopUninstallRelay() -> Int? {
         let dir = Self.relayDir
         guard let relayPort = UninstallRelay.leftoverPort(dir: dir) else { return nil }
-        // Privoxy met parfois deux secondes à s'arrêter quand des connexions le traversent (vu sur un vrai Mac :
-        // le port était encore pris, le service en a choisi un autre, et les programmes qui avaient mémorisé
-        // l'adresse du relais ont perdu internet). Le relais n'a rien à sauvegarder : arrêt forcé après une
-        // demi-seconde, puis on attend que le port soit vraiment libre.
+        // On attend la fin des processus eux-mêmes, pas seulement la fermeture du port : sur un vrai Mac, une
+        // sonde du port prise à cet instant a deux fois donné un résultat trompeur, et le service s'est installé
+        // sur un autre port. Privoxy met parfois deux secondes à s'arrêter quand des connexions le traversent ;
+        // le relais n'a rien à sauvegarder : arrêt forcé après une demi-seconde.
         let pattern = UninstallRelay.binary(in: dir).path + " "
-        _ = Self.run("/usr/bin/pkill", ["-f", pattern])
+        let relays = (Self.run("/usr/bin/pgrep", ["-f", pattern]) ?? "").split(whereSeparator: \.isNewline)
+            .compactMap { pid_t($0.trimmingCharacters(in: .whitespaces)) }.filter { $0 != getpid() }
+        func alive() -> [pid_t] { relays.filter { kill($0, 0) == 0 || errno == EPERM } }
+        for pid in relays { kill(pid, SIGTERM) }
         var forced = false
-        for i in 0..<50 where PrivoxyController.isListening(host: "127.0.0.1", port: relayPort) {
-            if i == 5 { _ = Self.run("/usr/bin/pkill", ["-9", "-f", pattern]); forced = true }
+        var tenths = 0
+        while !alive().isEmpty, tenths < 50 {
+            if tenths == 5 { for pid in alive() { kill(pid, SIGKILL) }; forced = true }
+            usleep(100_000); tenths += 1
+        }
+        // Processus disparus : le noyau a fermé leur port. Vérifié plusieurs fois, au cas où un autre programme
+        // l'aurait pris entre-temps.
+        var free = false
+        for _ in 0..<30 {
+            free = !PrivoxyController.isListening(host: "127.0.0.1", port: relayPort)
+            if free { break }
             usleep(100_000)
         }
         try? FileManager.default.removeItem(at: dir)
-        let free = !PrivoxyController.isListening(host: "127.0.0.1", port: relayPort)
-        log("Relais de désinstallation arrêté (port \(relayPort)\(forced ? ", arrêt forcé" : "")\(free ? "" : ", port encore pris"))")
-        return relayPort
+        let gone = alive().isEmpty
+        log("Relais de désinstallation arrêté (port \(relayPort), \(relays.count) processus\(forced ? ", arrêt forcé" : "")\(gone ? "" : ", encore en vie")\(free ? "" : ", port encore pris"))")
+        return free ? relayPort : nil
     }
 
     /// Après une désinstallation : ferme les apps Yamoxy des autres sessions (voir `SessionCleanup.appsToQuit`).
