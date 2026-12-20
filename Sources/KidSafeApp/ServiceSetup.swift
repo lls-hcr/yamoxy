@@ -110,7 +110,7 @@ struct ServiceSetupView: View {
                     Button(L("service.offer.install")) { model.startServiceInstall() }
                         .keyboardShortcut(.defaultAction).disabled(!model.canOfferService)
                 case .done?:
-                    if !model.singleAccount {
+                    if !model.scopedAccounts.isEmpty {
                         Button(L("setup.accounts.settings")) { close(); model.openAccountSettings() }
                     }
                     Button(L("setup.close")) { close() }.keyboardShortcut(.defaultAction)
@@ -142,7 +142,7 @@ struct ServiceSetupView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Label(L(model.singleAccount ? "setup.step.done.single" : model.unfilteredAccounts.isEmpty ? "setup.step.done" : "setup.step.done.some"),
                           systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                    if !model.singleAccount {
+                    if !model.scopedAccounts.isEmpty {
                         Text(L("setup.done.next")).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }

@@ -111,7 +111,13 @@ extension AppModel {
 
 
     /// Les Réglages peuvent-ils montrer le choix du compte ? Avec le service, et plusieurs comptes.
-    var canScopeSettings: Bool { viaService && macAccounts.count > 1 }
+    var canScopeSettings: Bool { viaService && !scopedAccounts.isEmpty }
+
+    /// Comptes qui ont leur onglet dans les Réglages : ceux des enfants (voir `AccountTabs`).
+    var scopedAccounts: [MacAccount] {
+        let names = Set(AccountTabs.names(accounts: macAccounts.map { ($0.name, $0.isAdmin) }, ownRules: ownRulesAccounts))
+        return macAccounts.filter { names.contains($0.name) }
+    }
 
     func fullName(ofAccount name: String) -> String { macAccounts.first { $0.name == name }?.fullName ?? name }
 
@@ -414,8 +420,7 @@ extension AppModel {
 
     /// Bouton « Régler les comptes… » en fin d'installation : les Réglages, sur le premier compte d'enfant.
     func openAccountSettings() {
-        let first = macAccounts.first { !$0.isAdmin && !$0.isCurrent } ?? macAccounts.first { !$0.isCurrent }
-        selectEditingAccount(first?.name)
+        selectEditingAccount(scopedAccounts.first?.name)
         openSettings()
     }
 

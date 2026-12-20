@@ -113,6 +113,9 @@ struct Screenshotter {
             windowShot(tab: 0, "service-scope-follows", into: dir)
             model.editingAccount = nil; model.absorbService()
             windowShot(tab: 0, "service-scope-mac", into: dir)
+            // Retour de la vue d'un compte (3 onglets) à « Ce Mac » (5 onglets), dans la même fenêtre.
+            model.editingAccount = "lou"; model.absorbService()
+            windowShot(tab: 0, "service-scope-back", backToMac: true, into: dir)
             model.loadDemoService()
             // 0.11 : le compte du parent n'est pas filtré (case « Filtré » décochée).
             model.loadDemoService(unfiltered: ["camille"])
@@ -141,7 +144,7 @@ struct Screenshotter {
 
     /// Fenêtre de réglages complète, comme une capture de l'écran : barre de titre, onglets, pied de page,
     /// coins arrondis. `keepTop` : hauteur gardée (en points, depuis le haut), pour une seule section.
-    private func windowShot(tab: Int, _ name: String, scrollTo: String? = nil, keepTop: CGFloat? = nil, into dir: URL) {
+    private func windowShot(tab: Int, _ name: String, scrollTo: String? = nil, keepTop: CGFloat? = nil, backToMac: Bool = false, into dir: URL) {
         // Même construction que la vraie fenêtre (AppDelegate.showSettings).
         let controller = NSHostingController(rootView: SettingsView(selection: TabChoice(tab), generalScrollTarget: scrollTo).environmentObject(model)
                                                 .environment(\.colorScheme, .light).environment(\.controlActiveState, .key))
@@ -153,6 +156,10 @@ struct Screenshotter {
         w.makeKeyAndOrderFront(nil)
         w.setFrameOrigin(NSPoint(x: -4000, y: -4000))
         RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+        if backToMac {
+            model.selectEditingAccount(nil)
+            RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+        }
         w.makeFirstResponder(nil)   // pas de curseur clignotant dans un champ de texte
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         if ProcessInfo.processInfo.environment["KIDSAFE_SHOTS_DEBUG"] != nil { print(name, "key:", w.isKeyWindow, "app active:", NSApp.isActive, w.frame) }
@@ -320,7 +327,7 @@ struct Screenshotter {
         web.loadHTMLString(html, baseURL: nil)
         let end = Date().addingTimeInterval(5)
         while web.isLoading && Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
-        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
         if let click {
             web.evaluateJavaScript(click, completionHandler: nil)
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))

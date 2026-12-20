@@ -8,18 +8,37 @@ struct SettingsView: View {
     /// Captures du guide : section de l'onglet Général à faire défiler en haut.
     var generalScrollTarget: String? = nil
 
+    /// Onglets affichés. Général et Avancé valent pour tout le Mac : ils n'apparaissent pas dans la vue d'un compte.
+    /// La barre est dessinée ici, et non par TabView : celle de TabView garde sa largeur quand le nombre
+    /// d'onglets change, et tronque alors leurs titres (« Lis… », « Gén… »).
+    private var tabs: [(tag: Int, title: String)] {
+        var all = [(0, L("app.tab.lists")), (1, L("app.tab.social")), (2, L("app.tab.domains"))]
+        if model.editingAccount == nil { all += [(3, L("app.tab.general")), (4, L("adv.tab"))] }
+        return all.map { (tag: $0.0, title: $0.1) }
+    }
+
+    @ViewBuilder private var tabContent: some View {
+        switch model.editingAccount == nil ? selection.tab : min(selection.tab, 2) {
+        case 1: SocialTab()
+        case 2: DomainsTab()
+        case 3: GeneralTab(scrollTarget: generalScrollTarget)
+        case 4: AdvancedTab()
+        default: ListsTab()
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if model.isLocked { LockBanner() }
             if model.canScopeSettings { ScopeBar() }
-            TabView(selection: $selection.tab) {
-                ListsTab().tabItem { Label(L("app.tab.lists"), systemImage: "list.bullet.rectangle") }.tag(0)
-                SocialTab().tabItem { Label(L("app.tab.social"), systemImage: "person.2") }.tag(1)
-                DomainsTab().tabItem { Label(L("app.tab.domains"), systemImage: "globe") }.tag(2)
-                // Général et Avancé valent pour tout le Mac : ils n'apparaissent pas dans la vue d'un compte.
-                if model.editingAccount == nil {
-                    GeneralTab(scrollTarget: generalScrollTarget).tabItem { Label(L("app.tab.general"), systemImage: "gearshape") }.tag(3)
-                    AdvancedTab().tabItem { Label(L("adv.tab"), systemImage: "wrench.and.screwdriver") }.tag(4)
+            VStack(spacing: 8) {
+                Picker("", selection: $selection.tab) {
+                    ForEach(tabs, id: \.tag) { Text($0.title).tag($0.tag) }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .id(tabs.count)
+                GroupBox {
+                    tabContent.padding(6).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
             }
             .padding()
@@ -45,7 +64,7 @@ struct ScopeBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             // Quelques comptes : des onglets, tous visibles. Davantage : un menu.
-            if model.macAccounts.count <= 4 {
+            if model.scopedAccounts.count <= 4 {
                 Picker("", selection: choice) { entries }.pickerStyle(.segmented).labelsHidden()
             } else {
                 Picker(L("scope.label"), selection: choice) { entries }.fixedSize()
@@ -68,7 +87,7 @@ struct ScopeBar: View {
 
     @ViewBuilder private var entries: some View {
         Text(L("scope.mac")).tag("")
-        ForEach(model.macAccounts) { Text($0.fullName).tag($0.name) }
+        ForEach(model.scopedAccounts) { Text($0.fullName).tag($0.name) }
     }
 }
 

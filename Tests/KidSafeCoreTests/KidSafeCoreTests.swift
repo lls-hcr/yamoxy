@@ -3055,6 +3055,24 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
     }
 }
 
+/// 0.11 : « Ce Mac » tient lieu de réglages du parent ; seuls les comptes d'enfants ont un onglet.
+@Suite struct AccountTabsTests {
+    @Test func onlyStandardAccountsGetATab() {
+        let accounts: [(name: String, isAdmin: Bool)] = [("camille", true), ("lou", false), ("sacha", false), ("alex", true)]
+        #expect(AccountTabs.names(accounts: accounts, ownRules: []) == ["lou", "sacha"])
+        // Un seul compte, ou seulement des administrateurs : pas d'onglets de comptes.
+        #expect(AccountTabs.names(accounts: [("camille", true)], ownRules: []).isEmpty)
+        #expect(AccountTabs.names(accounts: [("camille", true), ("alex", true)], ownRules: []).isEmpty)
+    }
+
+    @Test func anAdministratorWithOwnSettingsKeepsItsTab() {
+        let accounts: [(name: String, isAdmin: Bool)] = [("camille", true), ("lou", false)]
+        // Réglages propres créés avant cette règle : l'onglet reste, pour pouvoir les retirer.
+        #expect(AccountTabs.names(accounts: accounts, ownRules: ["camille"]) == ["camille", "lou"])
+        #expect(AccountTabs.names(accounts: accounts, ownRules: ["lou"]) == ["lou"])
+    }
+}
+
 /// 0.11 : dans la vue d'un compte, seule une règle modifiée lui donne ses propres réglages.
 @Suite struct AccountRulesChangeTests {
     @Test func onlyRuleChangesCountAsTheAccountsOwn() {
