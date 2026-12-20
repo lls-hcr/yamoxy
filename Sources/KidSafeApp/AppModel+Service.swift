@@ -68,13 +68,14 @@ extension AppModel {
     // MARK: - Mot de passe parent
 
     /// Demande le mot de passe parent et le fait vérifier par le service. Vrai si l'action peut continuer.
-    func serviceUnlock() -> Bool {
-        if child.reply?.canModify == true { return true }
+    /// `fresh` : redemandé même déverrouillé, le service l'exige pour changer ou supprimer le mot de passe.
+    func serviceUnlock(fresh: Bool = false) -> Bool {
+        if child.reply?.canModify == true, !(fresh && hasPassword) { return true }
         guard child.reachable else { lastError = L("service.unreachable"); objectWillChange.send(); return false }
         guard hasPassword else { lastError = L("service.refused"); objectWillChange.send(); return false }
         while true {
-            let answer = askSecret(title: L("app.lock.title"), message: L("app.lock.message"), ok: L("app.lock.unlock"),
-                                   extra: L("app.lock.forgot"))
+            let answer = askSecret(title: L("app.lock.title"), message: L(fresh ? "app.lock.confirm" : "app.lock.message"),
+                                   ok: L("app.lock.unlock"), extra: L("app.lock.forgot"))
             if answer.extra {
                 if resetForgottenPassword() { return true }
                 continue
@@ -148,7 +149,10 @@ extension AppModel {
                 absorbService()
                 return true
             case .locked where attempt == 0:
-                guard serviceUnlock() else { objectWillChange.send(); return false }
+                // Mot de passe à changer ou à supprimer : la saisie a pu dater (fenêtres restées ouvertes), il est redemandé.
+                var fresh = false
+                if case .setPassword = request { fresh = hasPassword }
+                guard serviceUnlock(fresh: fresh) else { objectWillChange.send(); return false }
             case .tooSoon:
                 lastError = L("service.tooSoon", max(1, Int((r.retryAfter ?? Date()).timeIntervalSinceNow.rounded(.up))))
                 return false

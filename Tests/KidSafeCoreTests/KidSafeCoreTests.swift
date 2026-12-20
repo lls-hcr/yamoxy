@@ -1923,10 +1923,52 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         var c = Catalog.default
         c.blockWhenClosed = true
         _ = l.handle(.setCatalog(c), client: admin, session: &s, at: t0)
+        // Le supprimer : il faut d'abord le saisir, même si la connexion est encore déverrouillée.
+        #expect(l.handle(.setPassword(nil), client: admin, session: &s, at: t0).reply.error == .locked)
+        #expect(l.store.parentPassword != nil)
+        #expect(l.handle(.unlock(password: "nouveau"), client: admin, session: &s, at: t0).reply.error == nil)
         let removed = l.handle(.setPassword(nil), client: admin, session: &s, at: t0)
         #expect(removed.effects == [.save, .reapply])
         #expect(l.store.parentPassword == nil)
         #expect(l.store.profiles[0].catalog.blockWhenClosed == false)
+    }
+
+    @Test func changingOrRemovingThePasswordNeedsItJustEntered() {
+        var l = logic(password: "secret")
+        var s = ServiceSession()
+        // Déverrouillé depuis trois minutes : les réglages passent, pas le mot de passe.
+        _ = l.handle(.unlock(password: "secret"), client: admin, session: &s, at: t0)
+        let later = t0.addingTimeInterval(ParentLock.proofDuration + 60)
+        #expect(l.handle(.status, client: admin, session: &s, at: later).reply.canModify)
+        #expect(l.handle(.setPassword("autre"), client: admin, session: &s, at: later).reply.error == .locked)
+        #expect(l.handle(.setPassword(nil), client: admin, session: &s, at: later).reply.error == .locked)
+        #expect(l.store.parentPassword?.verify("secret") == true)
+        // Saisi à l'instant : le changement passe, et le nouveau est exigé pour le suivant.
+        _ = l.handle(.unlock(password: "secret"), client: admin, session: &s, at: later)
+        #expect(l.handle(.setPassword("autre"), client: admin, session: &s, at: later).reply.error == nil)
+        #expect(l.store.parentPassword?.verify("autre") == true)
+        // « Verrouiller maintenant » efface aussi la preuve.
+        _ = l.handle(.unlock(password: "autre"), client: admin, session: &s, at: later)
+        _ = l.handle(.lock, client: admin, session: &s, at: later)
+        #expect(l.handle(.setPassword(nil), client: admin, session: &s, at: later).reply.error == .locked)
+        // « Mot de passe oublié ? » : root, authentifié par macOS, n'a pas à le connaître.
+        var rootSession = ServiceSession()
+        let root = ServiceClientInfo(uid: 0, isAdmin: true)
+        #expect(l.handle(.setPassword(nil), client: root, session: &rootSession, at: later).reply.error == nil)
+        #expect(l.store.parentPassword == nil)
+    }
+
+    @Test func aFreshProofComesOnlyFromTypingThePassword() {
+        let hash = PasswordHash.make("secret", iterations: 1_000)
+        var lock = ParentLock()
+        lock.unlockByParent(at: t0)
+        #expect(!lock.isLocked(password: hash, at: t0) && !lock.hasFreshProof(at: t0))
+        let wrong = lock.unlock(password: hash, attempt: "faux", at: t0)
+        #expect(!wrong && !lock.hasFreshProof(at: t0))
+        let right = lock.unlock(password: hash, attempt: "secret", at: t0)
+        #expect(right)
+        #expect(lock.hasFreshProof(at: t0.addingTimeInterval(ParentLock.proofDuration)))
+        #expect(!lock.hasFreshProof(at: t0.addingTimeInterval(ParentLock.proofDuration + 1)))
     }
 
     @Test func takingOverTheProxyIsForAdminsOnly() {

@@ -29,6 +29,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var loginItemStatus: SMAppService.Status = SMAppService.mainApp.status
     /// Fin du déverrouillage par le mot de passe parent.
     @Published private(set) var parentLock = ParentLock()
+    /// « Mot de passe oublié ? » vient d'aboutir pendant la demande en cours : l'action qui l'attendait est déjà réglée.
+    var didResetPassword = false
     @Published var language: Language {
         didSet {
             AppModel.prefs.set(language.rawValue, forKey: "language")
@@ -422,12 +424,13 @@ final class AppModel: ObservableObject {
     // MARK: - Mot de passe parent
 
     /// Demande le mot de passe parent s'il y en a un. Renvoie vrai si l'action peut continuer.
-    func requireUnlock() -> Bool {
-        if viaService { return serviceUnlock() }
-        guard isLocked, let hash = catalog.parentPassword else { return true }
+    /// `fresh` : le redemande même déverrouillé (changer ou supprimer le mot de passe).
+    func requireUnlock(fresh: Bool = false) -> Bool {
+        if viaService { return serviceUnlock(fresh: fresh) }
+        guard let hash = catalog.parentPassword, fresh || isLocked else { return true }
         while true {
-            let answer = askSecret(title: L("app.lock.title"), message: L("app.lock.message"), ok: L("app.lock.unlock"),
-                                   extra: L("app.lock.forgot"))
+            let answer = askSecret(title: L("app.lock.title"), message: L(fresh ? "app.lock.confirm" : "app.lock.message"),
+                                   ok: L("app.lock.unlock"), extra: L("app.lock.forgot"))
             if answer.extra {
                 if resetForgottenPassword() { return true }
                 continue
@@ -451,8 +454,12 @@ final class AppModel: ObservableObject {
         parentLock.lock()
     }
 
+    /// Définir ou changer le mot de passe. S'il y en a déjà un, il est redemandé, même déverrouillé.
     func setPassword() {
-        guard requireUnlock() else { return }
+        didResetPassword = false
+        guard requireUnlock(fresh: true) else { return }
+        // « Mot de passe oublié ? » a déjà proposé d'en choisir un nouveau ou de s'en passer.
+        if didResetPassword { didResetPassword = false; return }
         chooseNewPassword()
     }
 
@@ -481,7 +488,12 @@ final class AppModel: ObservableObject {
     /// ne le connaît pas ; un enfant administrateur peut de toute façon tout défaire.
     /// Renvoie vrai si KidSafe est déverrouillé ensuite.
     func resetForgottenPassword() -> Bool {
-        if viaService { return serviceResetForgottenPassword() }
+        let done = viaService ? serviceResetForgottenPassword() : appResetForgottenPassword()
+        if done { didResetPassword = true }
+        return done
+    }
+
+    private func appResetForgottenPassword() -> Bool {
         if let err = AdminShell.run([["/usr/bin/true"]], prompt: L("app.lock.forgotPrompt")) {
             if !AdminShell.isCancel(err) { notice(L("app.lock.forgotFailed")) }
             return false
@@ -647,8 +659,11 @@ final class AppModel: ObservableObject {
         loginItemStatus = new
     }
 
+    /// Supprimer le mot de passe le redemande toujours, même déverrouillé.
     func removePassword() {
-        guard requireUnlock() else { return }
+        didResetPassword = false
+        guard requireUnlock(fresh: true) else { return }
+        if didResetPassword { didResetPassword = false; return }
         removePasswordUnlocked()
     }
 
@@ -664,7 +679,11 @@ final class AppModel: ObservableObject {
         }
         let picked = choices.isEmpty ? [] : checkboxAlert(title: L("protect.cleanup.title"), message: L("protect.cleanup.message"),
                                                            choices: choices.map(\.title), ok: L("protect.cleanup.ok"), cancel: L("protect.cleanup.keep"))
-        if viaService { servicePush(.setPassword(nil)) } else { mutate(locked: false, apply: false) { $0.removeParentPassword() } }
+        if viaService {
+            guard servicePush(.setPassword(nil)) else { return }   // refusé : les protections restent telles quelles
+        } else {
+            mutate(locked: false, apply: false) { $0.removeParentPassword() }
+        }
         for (on, choice) in zip(picked ?? [], choices) where on { choice.apply() }
     }
 

@@ -219,6 +219,9 @@ public struct ServiceLogic: Sendable {
 
         case .setPassword(let new):
             guard canModify(client: client, session: session, at: now) else { return done(denial(client)) }
+            // Changer ou supprimer un mot de passe existant : il faut venir de le saisir, être déverrouillé ne suffit pas.
+            // Root (« Mot de passe oublié ? », authentifié par macOS) en est dispensé.
+            if store.parentPassword != nil, client.uid != 0, !session.lock.hasFreshProof(at: now) { return done(.locked) }
             let trimmed = new?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if trimmed.isEmpty {
                 store.parentPassword = nil
