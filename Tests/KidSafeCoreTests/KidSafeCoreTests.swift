@@ -2514,6 +2514,53 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
     }
 }
 
+@Suite struct ServiceUpdateTests {
+    private func status(version: String = "0.10.2", age: TimeInterval = 5, now: Date) -> YamoxyService.Status {
+        YamoxyService.Status(version: version, pid: 1, startedAt: now.addingTimeInterval(-600), updatedAt: now.addingTimeInterval(-age),
+                             port: 8198, privoxyListening: true, privoxyRestarts: 0, profileName: "Ce Mac", filteringEnabled: true,
+                             listsAppliedAt: now, takesOverSystemProxy: true, systemProxyOK: true, lastError: nil)
+    }
+
+    @Test func oldServiceStillFilteringIsAnUpdateNotAnAlarm() {
+        let now = Date()
+        let p = ServiceProtection.evaluate(nil, reachable: false, disk: status(now: now), appVersion: "0.10.3", at: now)
+        #expect(p == .updating)
+        #expect(p.isProtected)
+    }
+
+    @Test func sameVersionOrStaleFileStaysAnAlarm() {
+        let now = Date()
+        // Même version que l'app : le service devrait répondre, c'est une vraie panne.
+        #expect(ServiceProtection.evaluate(nil, reachable: false, disk: status(version: "0.10.3", now: now), appVersion: "0.10.3", at: now) == .problem(.unreachable))
+        // Fichier ancien : le service est arrêté, le fichier ne prouve plus rien.
+        #expect(ServiceProtection.evaluate(nil, reachable: false, disk: status(age: 120, now: now), appVersion: "0.10.3", at: now) == .problem(.unreachable))
+        #expect(ServiceProtection.evaluate(nil, reachable: false, disk: nil, appVersion: "0.10.3", at: now) == .problem(.unreachable))
+    }
+
+    @Test func publishedProblemsAreNotHidden() {
+        let now = Date()
+        var down = status(now: now); down.privoxyListening = false
+        #expect(ServiceProtection.evaluate(nil, reachable: false, disk: down, appVersion: "0.10.3", at: now) == .problem(.privoxyDown))
+        var noProxy = status(now: now); noProxy.systemProxyOK = false
+        #expect(ServiceProtection.evaluate(nil, reachable: false, disk: noProxy, appVersion: "0.10.3", at: now) == .problem(.proxyNotSet))
+        var off = status(now: now); off.filteringEnabled = false
+        #expect(ServiceProtection.evaluate(nil, reachable: false, disk: off, appVersion: "0.10.3", at: now) == .off)
+    }
+
+    @Test func versionWatchSaysWhenASecondReadingIsNeeded() {
+        var w = AppVersionWatch(running: "0.10.2|1")
+        #expect(!w.pending)
+        let first = w.observe(disk: "0.10.3|1")
+        #expect(!first)
+        #expect(w.pending)
+        let second = w.observe(disk: "0.10.3|1")
+        #expect(second)
+        let back = w.observe(disk: "0.10.2|1")
+        #expect(!back)
+        #expect(!w.pending)
+    }
+}
+
 @Suite struct AppPresenceWatchTests {
     /// Suite de relevés (vrai = app présente) → réponses de la veille.
     private func run(_ presence: [Bool], needed: Int) -> [Bool] {

@@ -38,6 +38,10 @@ extension YamoxyService {
 /// État de la protection vu par un compte, d'après la dernière réponse du service.
 public enum ServiceProtection: Equatable, Sendable {
     case protected
+    /// L'app vient d'être mise à jour et le service en mémoire est encore celui de l'ancienne version : macOS
+    /// refuse qu'ils se parlent jusqu'à sa relance (quelques secondes). D'après l'état qu'il vient de publier,
+    /// il filtre toujours.
+    case updating
     /// Le service n'a pas (encore) le proxy du Mac, mais le Yamoxy 0.9 d'un autre compte filtre tout le Mac :
     /// c'est l'état entre l'installation du service et la reprise du proxy. Nom court du compte.
     case protectedByAccount(String)
@@ -60,7 +64,7 @@ public enum ServiceProtection: Equatable, Sendable {
 
     public var isProtected: Bool {
         if case .protectedByAccount = self { return true }
-        return self == .protected
+        return self == .protected || self == .updating
     }
 
     /// `legacy` : ce que dit le proxy du Mac (voir `ProxyOwner.detect`). Il ne compte que si le service
@@ -71,8 +75,23 @@ public enum ServiceProtection: Equatable, Sendable {
         return .protectedByAccount(name)
     }
 
+    /// `disk` : l'état que le service publie dans son fichier, relu quand il ne répond pas. S'il est d'une autre
+    /// version que l'app et vient d'être écrit, le service est en cours de remplacement : on croit ce fichier
+    /// (root seul peut l'écrire) plutôt que d'annoncer à tort un Mac sans filtre.
+    public static func evaluate(_ reply: ServiceReply?, reachable: Bool, disk: YamoxyService.Status?, appVersion: String,
+                                legacy: ProxyOwner? = nil, at now: Date = Date()) -> ServiceProtection {
+        let own = evaluate(reply, reachable: reachable, legacy: legacy, at: now)
+        guard own == .problem(.unreachable), let disk, disk.isBeingReplaced(by: appVersion, at: now) else { return own }
+        let published = evaluate(status: disk, at: now)
+        return published == .protected ? .updating : published
+    }
+
     public static func evaluate(_ reply: ServiceReply?, reachable: Bool, at now: Date = Date()) -> ServiceProtection {
         guard reachable, let status = reply?.status else { return .problem(.unreachable) }
+        return evaluate(status: status, at: now)
+    }
+
+    public static func evaluate(status: YamoxyService.Status, at now: Date = Date()) -> ServiceProtection {
         if !status.privoxyListening { return .problem(.privoxyDown) }
         if !status.systemProxyOK { return .problem(status.proxyNotApplied == true ? .proxyNotApplied : .proxyNotSet) }
         if !status.filteringEnabled {
@@ -80,6 +99,14 @@ public enum ServiceProtection: Equatable, Sendable {
             return .off
         }
         return .protected
+    }
+}
+
+extension YamoxyService.Status {
+    /// Le service qui a écrit cet état est-il d'une autre version que l'app, et encore en marche ? Il publie son
+    /// état toutes les 15 secondes : au-delà de `freshness`, il est arrêté et le fichier ne prouve plus rien.
+    public func isBeingReplaced(by appVersion: String, at now: Date = Date(), freshness: TimeInterval = 45) -> Bool {
+        version != appVersion && abs(now.timeIntervalSince(updatedAt)) <= freshness
     }
 }
 

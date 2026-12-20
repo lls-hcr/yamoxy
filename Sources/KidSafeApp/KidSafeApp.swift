@@ -424,6 +424,10 @@ struct StatusHeader: View {
             } else if model.adoptingService {
                 Label(L("service.adopting"), systemImage: "arrow.triangle.2.circlepath")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if model.viaService, model.child.protection == .updating {
+                // Mise à jour : l'ancien service tourne encore quelques secondes, et il filtre.
+                Label(L("service.updating"), systemImage: "arrow.triangle.2.circlepath")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else if model.viaService, !model.child.reachable {
                 // Service désactivé dans Réglages Système, ou arrêté : ce Mac n'est pas filtré.
                 HStack {

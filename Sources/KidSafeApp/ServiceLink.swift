@@ -44,7 +44,14 @@ final class ServiceLink: ObservableObject {
     /// Nom complet de ce compte, pour l'affichage.
     @Published private(set) var legacyName: String?
 
-    var protection: ServiceProtection { ServiceProtection.evaluate(reply, reachable: reachable, legacy: active ? legacy : nil) }
+    /// État publié par le service dans son fichier, relu seulement quand il ne répond pas (mise à jour en cours).
+    @Published private(set) var diskStatus: YamoxyService.Status?
+    private static let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+
+    var protection: ServiceProtection {
+        ServiceProtection.evaluate(reply, reachable: reachable, disk: diskStatus, appVersion: Self.appVersion,
+                                   legacy: active ? legacy : nil)
+    }
     var filteredByAccount: Bool { if case .protectedByAccount = protection { return true }; return false }
     var parentMode: Bool { reply?.canModify == true }
     var blockedServices: [SocialService] {
@@ -124,15 +131,21 @@ final class ServiceLink: ObservableObject {
             let changed = !Self.same(reply, kept) || !reachable
             failures = 0
             reachable = true
+            if diskStatus != nil { diskStatus = nil }
             reply = kept
             if changed { onChange() }
             return r
         case .failure:
             // Connexion perdue (service relancé, mise à jour) : la suivante repart de zéro, verrouillée.
+            let before = protection
             client?.invalidate()
             client = nil
             failures += 1
-            if reachable, failures >= Self.failuresBeforeUnreachable { reachable = false; onChange() }
+            // Le service publie aussi son état dans un fichier : c'est lui qui dit si une mise à jour est en cours.
+            let disk = YamoxyService.readStatus()
+            if diskStatus != disk { diskStatus = disk }
+            if reachable, failures >= Self.failuresBeforeUnreachable { reachable = false }
+            if protection != before { onChange() }
             return nil
         }
     }
@@ -201,7 +214,7 @@ final class ServiceLink: ObservableObject {
                                           listsAppliedAt: Date(), takesOverSystemProxy: true, systemProxyOK: true, lastError: nil)
         status.blockedServices = blocked
         switch protection {
-        case .protected: break
+        case .protected, .updating: break
         case .protectedByAccount: status.systemProxyOK = false; status.takesOverSystemProxy = false
         case .paused(let until): status.filteringEnabled = false; status.pausedUntil = until
         case .off: status.filteringEnabled = false
@@ -216,7 +229,11 @@ final class ServiceLink: ObservableObject {
         } else {
             legacy = nil; legacyName = nil
         }
-        reachable = protection != .problem(.unreachable)
+        reachable = protection != .problem(.unreachable) && protection != .updating
+        // Mise à jour en cours : le service ne répond pas, mais son fichier d'état (autre version) est récent.
+        var published = status
+        published.version = "0.0.0"
+        diskStatus = protection == .updating ? published : nil
         reply = ServiceReply(error: nil, hasPassword: password, canModify: parentMode, retryAfter: nil, profileName: "Ce Mac",
                              catalog: catalog ?? (parentMode ? .default : nil), status: status, blocks: nil, monitor: nil)
         message = nil

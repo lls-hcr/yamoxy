@@ -61,6 +61,8 @@ struct Screenshotter {
             shoot(AnyView(MenuShot()), "child-proxy-ignored", width: 330, into: dir)
             model.child.loadDemo(protection: .problem(.unreachable))
             shoot(AnyView(MenuShot()), "child-unreachable", width: 330, into: dir)
+            model.child.loadDemo(protection: .updating)
+            shoot(AnyView(MenuShot()), "child-updating", width: 330, into: dir)
             model.child.loadDemo(protection: .protectedByAccount("camille"))
             shoot(AnyView(MenuShot()), "child-legacy", width: 330, into: dir)
             model.child.loadDemo(protection: .protected, parentMode: true)
@@ -106,6 +108,8 @@ struct Screenshotter {
             shoot(AnyView(MenuShot()), "service-menu-proxy-ignored", width: 330, into: dir)
             model.loadDemoService(protection: .problem(.unreachable))
             shoot(AnyView(MenuShot()), "service-menu-down", width: 330, into: dir)
+            model.loadDemoService(protection: .updating)
+            shoot(AnyView(MenuShot()), "service-menu-updating", width: 330, into: dir)
             model.loadDemoService(false)
         }
         model.loadDemoProtection()   // en dernier : mot de passe de démonstration (le menu ci-dessus n'en a pas)

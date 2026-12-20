@@ -13,6 +13,10 @@ public struct AppVersionWatch: Sendable, Equatable {
 
     public init(running: String) { self.running = running }
 
+    /// Une autre version vient d'être vue sur le disque, une seule fois : il faut un second relevé identique
+    /// pour agir (l'app peut être en cours de copie).
+    public var pending: Bool { candidate != nil }
+
     /// À appeler régulièrement avec la version lue sur le disque. Vrai quand il faut relancer l'app.
     public mutating func observe(disk: String?) -> Bool {
         guard let disk, disk != running else { candidate = nil; return false }

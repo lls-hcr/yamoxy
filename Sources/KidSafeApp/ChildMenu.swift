@@ -125,6 +125,9 @@ struct ChildHeader: View {
                 Label(social.isEmpty ? L("app.menu.noSocial") : L("app.menu.social", social.map(\.name).joined(separator: ", ")),
                       systemImage: "person.2")
                     .font(.callout).foregroundStyle(.secondary).lineLimit(2)
+            case .updating:
+                Label(L("service.updating"), systemImage: "arrow.triangle.2.circlepath")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             case .protectedByAccount:
                 Text(L("child.legacy")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             case .paused(let until):

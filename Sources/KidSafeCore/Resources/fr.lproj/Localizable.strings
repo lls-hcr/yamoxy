@@ -618,6 +618,7 @@ Langue : celle du système, ou KIDSAFE_LANG=fr|en.";
 "service.reset.none" = "Sans mot de passe";
 "service.adopting" = "Passage au service en cours : vos réglages sont repris. Le filtrage continue pendant ce temps.";
 "service.problem.down" = "Le service Yamoxy est désactivé ou arrêté : ce Mac n'est pas filtré.";
+"service.updating" = "Mise à jour du filtre en cours : la protection reste active. Les réglages reviennent dans un instant.";
 "service.openSettings" = "Réglages Système…";
 "service.active" = "Service système actif";
 "service.activeHelp" = "Le filtrage démarre avec le Mac et vaut pour tous les comptes. Il continue quand Yamoxy est fermé, et un compte standard ne peut pas l'arrêter.";
