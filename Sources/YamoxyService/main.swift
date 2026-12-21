@@ -1,4 +1,5 @@
 import Foundation
+import notify
 import KidSafeCore
 import Security
 import SystemConfiguration
@@ -53,6 +54,8 @@ final class Service: @unchecked Sendable {
     /// dernier blocage à signaler, pour l'app du compte à l'écran.
     var blockNotifier: BlockNotifier?
     var recentBlock: BlockAlert?
+    /// Surveillance du journal de Privoxy : une ligne ajoutée est lue tout de suite (voir `watchBlockLog`).
+    var blockLogWatch: DispatchSourceFileSystemObject?
     /// Exclusions du proxy posées en dernier sur le Mac.
     var pushedBypass: [String]?
     /// Un réglage du proxy du Mac est en cours (voir `syncProxy`).
@@ -370,15 +373,45 @@ final class Service: @unchecked Sendable {
         }
     }
 
-    /// Toutes les 2 s : nouvelles lignes du journal de Privoxy, pour la fenêtre « site bloqué ».
+    /// Nouvelles lignes du journal de Privoxy, pour la fenêtre « site bloqué ». Appelé dès que le journal
+    /// grossit (`watchBlockLog`), et toutes les 2 s par sécurité.
     func pollBlocks() {
-        guard !idle, catalog.notifyBlocked, catalog.filteringEnabled, let installer else { blockNotifier = nil; return }
+        guard !idle, catalog.notifyBlocked, catalog.filteringEnabled, let installer else {
+            blockNotifier = nil; blockLogWatch?.cancel(); blockLogWatch = nil
+            return
+        }
+        watchBlockLog(BlockLog.logFile(confDir: installer.confDir))
         guard let notifier = blockNotifier else {
             blockNotifier = BlockNotifier(confDir: installer.confDir)
             _ = blockNotifier?.poll()   // se place à la fin du journal : rien d'ancien n'est signalé
             return
         }
-        if let m = notifier.poll() { recentBlock = BlockAlert(site: m.site, reason: m.reason, key: m.key, at: Date()) }
+        guard let m = notifier.poll() else { return }
+        recentBlock = BlockAlert(site: m.site, reason: m.reason, key: m.key, at: Date(), uid: Self.consoleUID())
+        // Les apps ouvertes viennent chercher ce blocage tout de suite, au lieu d'attendre leur minuterie.
+        notify_post(YamoxyService.blockSignal)
+    }
+
+    /// Fait lire le journal de Privoxy dès qu'il grossit, pour que la fenêtre « site bloqué » suive le blocage
+    /// de près. Le fichier remplacé ou supprimé : la surveillance est reposée au passage suivant de la minuterie.
+    func watchBlockLog(_ file: URL) {
+        guard blockLogWatch == nil else { return }
+        let fd = open(file.path, O_EVTONLY)
+        guard fd >= 0 else { return }
+        let watch = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.extend, .write, .delete, .rename],
+                                                              queue: queue)
+        watch.setEventHandler { [weak self, weak watch] in
+            guard let self, let watch else { return }
+            if !watch.data.isDisjoint(with: [.delete, .rename]) {
+                watch.cancel()
+                if self.blockLogWatch === watch { self.blockLogWatch = nil }
+            } else {
+                self.pollBlocks()
+            }
+        }
+        watch.setCancelHandler { close(fd) }
+        blockLogWatch = watch
+        watch.resume()
     }
 
     /// Privoxy s'est arrêté tout seul : relancé tout de suite, sans attendre la minuterie.

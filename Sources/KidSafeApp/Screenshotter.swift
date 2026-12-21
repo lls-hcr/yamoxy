@@ -334,6 +334,9 @@ struct Screenshotter {
             let ago = TimeInterval(Int.random(in: 0..<(Bool.random(using: &rng) ? 86_400 : 6 * 86_400), using: &rng))
             entries.append(.init(date: now.addingTimeInterval(-ago), target: h, host: h))
         } }
+        // Une visite refusée : le navigateur réessaie, le moniteur n'en fait qu'une ligne (× 6).
+        for i in 0..<6 { entries.append(.init(date: now.addingTimeInterval(-90 + Double(i) * 0.2), target: "adult-site.example", host: "adult-site.example")) }
+        for i in 0..<3 { entries.append(.init(date: now.addingTimeInterval(-300 + Double(i) * 0.3), target: "www.tiktok.com", host: "www.tiktok.com")) }
         var summary = Monitor.summarize(entries, index: nil, now: now)
         summary.perCategory = [(L("category.adult"), 139), ("TikTok", 129), ("YouTube", 101), (L("action.reason.custom").prefix(1).uppercased() + L("action.reason.custom").dropFirst(), 47)]
         let html = Dashboard.html(.init(counters: model.monitorCounters, domainsOnLists: 413_289, summary: summary, logEnabled: true, version: model.appVersion))

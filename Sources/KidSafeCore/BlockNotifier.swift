@@ -7,16 +7,23 @@ public struct BlockAlert: Codable, Sendable, Equatable {
     public var reason: String
     public var key: String
     public var at: Date
-    public init(site: String, reason: String, key: String, at: Date) { self.site = site; self.reason = reason; self.key = key; self.at = at }
+    /// Compte dont la session était à l'écran quand le site a été bloqué (nil : inconnu).
+    public var uid: UInt32?
+    public init(site: String, reason: String, key: String, at: Date, uid: UInt32? = nil) {
+        self.site = site; self.reason = reason; self.key = key; self.at = at; self.uid = uid
+    }
 
     /// Durée pendant laquelle un blocage peut encore être montré.
     public static let freshness: TimeInterval = 20
 
     /// Le journal de Privoxy mêle les requêtes de tous les comptes. Un blocage n'est donc transmis qu'à l'app du
     /// compte qui est à l'écran (c'est presque toujours lui qui vient d'ouvrir le site), et seulement s'il est
-    /// tout récent : une app en arrière-plan, ou lancée plus tard, n'apprend rien.
+    /// tout récent : une app en arrière-plan, ou lancée plus tard, n'apprend rien. Il faut aussi que ce compte
+    /// ait été à l'écran au moment du blocage : un parent qui reprend la main quelques secondes après ne voit
+    /// pas la fenêtre destinée à l'enfant.
     public static func visible(_ alert: BlockAlert?, to uid: UInt32, consoleUID: UInt32?, now: Date) -> BlockAlert? {
         guard let alert, let consoleUID, consoleUID == uid else { return nil }
+        if let seenBy = alert.uid, seenBy != uid { return nil }
         let age = now.timeIntervalSince(alert.at)
         return age >= 0 && age < freshness ? alert : nil
     }

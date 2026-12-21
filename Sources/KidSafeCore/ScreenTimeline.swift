@@ -96,8 +96,10 @@ public struct ServiceActivity: Codable, Sendable, Equatable {
 }
 
 public extension Monitor {
-    /// Compte les blocages par heure, par jour et par hôte.
-    static func activity(_ entries: [BlockLog.Entry], now: Date = Date(), calendar: Calendar = .current) -> BlockActivity {
+    /// Compte les blocages par heure, par jour et par hôte. Les requêtes répétées d'un navigateur vers un même
+    /// site comptent pour une tentative (voir `BlockLog.attempts`).
+    static func activity(_ requests: [BlockLog.Entry], now: Date = Date(), calendar: Calendar = .current) -> BlockActivity {
+        let entries = BlockLog.attempts(requests)
         let hourStart = calendar.dateInterval(of: .hour, for: now)!.start
         let dayStart = calendar.startOfDay(for: now)
         var hours = [Int](repeating: 0, count: 24), days = [Int](repeating: 0, count: 7)

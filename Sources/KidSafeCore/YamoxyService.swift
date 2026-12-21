@@ -15,6 +15,13 @@ public enum YamoxyService {
     }
     public static func profilesFile(in dir: URL = supportDir) -> URL { dir.appendingPathComponent("profiles.json") }
     public static func statusFile(in dir: URL = supportDir) -> URL { dir.appendingPathComponent("service-status.json") }
+    /// Signal du système (notify) que le service envoie quand un site vient d'être bloqué : les apps ouvertes
+    /// demandent alors tout de suite s'il y a une fenêtre « site bloqué » à montrer, sans attendre leur
+    /// minuterie. Il ne transporte rien : ni le site, ni le compte. Un service de test a son propre nom.
+    public static var blockSignal: String {
+        ProcessInfo.processInfo.environment["KIDSAFE_SERVICE_DIR"] == nil ? "\(label).block" : "\(label).block.test"
+    }
+
     /// Suite des comptes passés à l'écran (voir `ScreenTimeline`) : lisible par root seulement.
     public static func timelineFile(in dir: URL = supportDir) -> URL { dir.appendingPathComponent("screen-timeline.json") }
 

@@ -2620,6 +2620,21 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(BlockAlert.visible(nil, to: 502, consoleUID: 502, now: t0) == nil)
     }
 
+    /// Bloqué pendant que l'enfant (502) était à l'écran ; le parent (501) reprend la main quelques secondes
+    /// après : la fenêtre n'est pas pour lui. L'enfant, s'il revient à temps, la voit encore.
+    @Test func anAlertIsOnlyForTheAccountThatWasOnScreen() {
+        var a = alert; a.uid = 502
+        #expect(BlockAlert.visible(a, to: 501, consoleUID: 501, now: t0.addingTimeInterval(5)) == nil)
+        #expect(BlockAlert.visible(a, to: 502, consoleUID: 502, now: t0.addingTimeInterval(5)) == a)
+        // Fenêtre d'ouverture de session au moment du blocage, ou service plus ancien : compte inconnu.
+        #expect(BlockAlert.visible(alert, to: 501, consoleUID: 501, now: t0.addingTimeInterval(5)) == alert)
+    }
+
+    /// Le signal envoyé aux apps ne dit rien du blocage, et le vrai service a son nom à lui.
+    @Test func theBlockSignalIsNamedAfterTheService() {
+        #expect(YamoxyService.blockSignal.hasPrefix(YamoxyService.label + ".block"))
+    }
+
     /// La demande est permise à un compte enfant, verrouillé ou non : elle ne donne ni réglages ni historique.
     @Test func aChildMayAskButLearnsNoSettings() {
         var store = ProfileStore.fresh(catalog: .default, name: "Ce Mac")
@@ -3307,5 +3322,68 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(L(LoginItemsPane.nameKey(osMajor: 14)) == "Login Items")
         #expect(L("setup.step.approval.detail", L(LoginItemsPane.nameKey(osMajor: 15))) == "In General → Login Items & Extensions, turn on Yamoxy.")
         #expect(L("app.login.approvalMessage", L(LoginItemsPane.nameKey(osMajor: 14))).contains("General → Login Items, allow"))
+    }
+}
+
+/// Un navigateur réessaie plusieurs fois un site refusé : ses requêtes rapprochées font une tentative.
+@Suite struct BlockAttemptTests {
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    private func req(_ host: String, _ seconds: Double) -> BlockLog.Entry {
+        .init(date: t0.addingTimeInterval(seconds), target: host + ":443", host: host)
+    }
+    /// Une visite de a.test (8 requêtes en une seconde), b.test 9 s après (8 requêtes), puis a.test de nouveau
+    /// une minute plus tard, et un traceur isolé.
+    private var visit: [BlockLog.Entry] {
+        (0..<8).map { req("a.test", Double($0) * 0.1) } + (0..<8).map { req("b.test", 9 + Double($0) * 0.1) }
+            + [req("a.test", 60), req("pub.test", 61), req("a.test", 62)]
+    }
+
+    @Test func repeatedRequestsMakeOneAttempt() {
+        let a = BlockLog.attempts(visit.shuffled())
+        #expect(a.map(\.host) == ["a.test", "b.test", "pub.test", "a.test"])
+        #expect(a.map(\.requests) == [8, 8, 1, 2])
+        #expect(a[0].date == t0.addingTimeInterval(0.7) && a[3].date == t0.addingTimeInterval(62))   // datée de sa dernière requête
+        #expect(a[2].hits == nil)                                                // une seule requête : rien de plus
+        // Des requêtes espacées de moins de 5 s se suivent dans la même tentative ; au-delà, une nouvelle.
+        #expect(BlockLog.attempts([req("a.test", 0), req("a.test", 4), req("a.test", 8)]).map(\.requests) == [3])
+        #expect(BlockLog.attempts([req("a.test", 0), req("a.test", 6)]).map(\.requests) == [1, 1])
+        #expect(BlockLog.attempts([]).isEmpty)
+    }
+
+    @Test func theLatestAttemptsMatchTheFullGrouping() {
+        let all = BlockLog.attempts(visit)
+        let newestFirst = visit.sorted { $0.date > $1.date }
+        for limit in 1...6 {
+            let recent = BlockLog.recentAttempts(newestFirst, limit: limit)
+            #expect(recent == Array(all.sorted { $0.date > $1.date }.prefix(limit)), "limite \(limit)")
+        }
+        #expect(BlockLog.recentAttempts([BlockLog.Entry](), limit: 5).isEmpty)
+    }
+
+    @Test func theMonitorCountsAttempts() {
+        defer { Localization.forcedLanguage = "fr" }
+        Localization.forcedLanguage = "fr"
+        let now = t0.addingTimeInterval(120)
+        let a = Monitor.activity(visit, now: now)
+        #expect(a.total == 4 && a.hosts == ["a.test": 2, "b.test": 1, "pub.test": 1])
+        #expect(a.perDay.reduce(0, +) == 4 && a.recent.first?.host == "a.test")
+        let s = Monitor.summary(from: a, index: nil)
+        let html = Dashboard.html(.init(counters: .init(requests: 100, blocked: 19, since: now), domainsOnLists: 10,
+                                        summary: s, logEnabled: true, version: "0.11.3"))
+        #expect(html.contains("×\u{202F}8") && html.contains("8 requêtes du navigateur") && html.contains("comptent pour un seul blocage"))
+        #expect(!html.contains("×\u{202F}1<"))
+    }
+
+    @Test func aFileGivesItsLatestAttempts() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("yamoxy-tentatives-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("log"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var lines = (0..<8).map { "2026-12-22 00:01:03.\(100 + $0) 0000700001 Crunch: Blocked: a.test:443" }
+        lines += (0..<8).map { "2026-12-22 00:01:12.\(100 + $0) 0000700001 Crunch: Blocked: b.test:443" }
+        lines.insert("2026-12-22 00:01:05.000 0000700001 Request: autre.test/", at: 8)
+        try (lines.joined(separator: "\n") + "\n").write(to: BlockLog.logFile(confDir: dir), atomically: true, encoding: .utf8)
+        let recent = BlockLog.recent(BlockLog.logFile(confDir: dir), limit: 5)
+        #expect(recent.map(\.host) == ["b.test", "a.test"] && recent.map(\.requests) == [8, 8])
+        #expect(BlockLog.recent(BlockLog.logFile(confDir: dir), limit: 1).map(\.requests) == [8])
     }
 }

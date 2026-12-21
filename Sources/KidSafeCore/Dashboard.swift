@@ -171,8 +171,12 @@ public enum Dashboard {
     private static func recent(_ entries: [BlockLog.Entry], time: (Date) -> String) -> String {
         guard !entries.isEmpty else { return "<p class=\"empty\">\(esc(L("mon.none")))</p>" }
         var t = "<table><thead><tr><th>\(esc(L("mon.col.time")))</th><th>\(esc(L("mon.col.domain")))</th></tr></thead><tbody>"
-        for e in entries { t += "<tr><td class=\"time\">\(esc(time(e.date)))</td><td class=\"dom\">\(esc(e.host))</td></tr>" }
-        return t + "</tbody></table>"
+        for e in entries {
+            // Requêtes répétées du navigateur vers le même site : une ligne, avec leur nombre.
+            let times = e.requests > 1 ? " <span class=\"times\" title=\"\(esc(L("mon.recent.times", e.requests)))\">×\u{202F}\(e.requests)</span>" : ""
+            t += "<tr><td class=\"time\">\(esc(time(e.date)))</td><td class=\"dom\">\(esc(e.host))\(times)</td></tr>"
+        }
+        return t + "</tbody></table><p class=\"hint\">\(esc(L("mon.recent.note")))</p>"
     }
 
     private static func events(_ list: [EventLog.Event], locale: Locale) -> String {

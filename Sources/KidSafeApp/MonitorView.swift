@@ -15,7 +15,7 @@ struct MonitorView: View {
             row(L("mon.socialNow"), social.isEmpty ? L("mon.noneShort") : social.joined(separator: ", "))
             if model.catalog.recordsBlocks {
                 row(L("mon.last"), model.monitorLastBlock.map {
-                    "\($0.host) · \($0.date.formatted(.relative(presentation: .named).locale(Locale(identifier: Localization.currentLanguage))))"
+                    "\($0.host)\($0.requests > 1 ? " ×\u{202F}\($0.requests)" : "") · \($0.date.formatted(.relative(presentation: .named).locale(Locale(identifier: Localization.currentLanguage))))"
                 } ?? L("mon.noneShort"))
             }
             row(L("mon.lists"), model.status.lastApplied.map { formatDate($0, date: .abbreviated, time: .shortened) } ?? "—")

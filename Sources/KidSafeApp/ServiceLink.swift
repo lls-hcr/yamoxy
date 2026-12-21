@@ -1,5 +1,6 @@
 import AppKit
 import KidSafeCore
+import notify
 import SwiftUI
 
 /// Lien de l'app avec le service système : une connexion, l'état qu'il rapporte, et le déverrouillage par le
@@ -34,6 +35,8 @@ final class ServiceLink: ObservableObject {
     /// Appelé quand le service signale un site bloqué à montrer (fenêtre « site bloqué »).
     var onBlock: (BlockAlert) -> Void = { _ in }
     private var alertTimer: Timer?
+    /// Abonnement au signal « un site vient d'être bloqué » du service (notify).
+    private var blockSignal: Int32 = 0
     /// Rien d'antérieur au lancement de l'app, ni deux fois le même blocage.
     private var lastAlert = Date()
     private var alertPending = false
@@ -67,6 +70,13 @@ final class ServiceLink: ObservableObject {
         }
         alertTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.pollBlockAlert() }
+        }
+        // Le service prévient dès qu'un site est bloqué : la fenêtre s'affiche sans attendre la minuterie, qui
+        // reste là par sécurité.
+        if !demo, blockSignal == 0 {
+            notify_register_dispatch(YamoxyService.blockSignal, &blockSignal, .main) { [weak self] _ in
+                Task { @MainActor in self?.pollBlockAlert() }
+            }
         }
     }
 
