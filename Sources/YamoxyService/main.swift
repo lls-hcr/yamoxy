@@ -988,6 +988,10 @@ final class Service: @unchecked Sendable {
     func readTestCommands() {
         let me = ServiceClientInfo(uid: getuid(), isAdmin: true, account: NSUserName())
         var session = ServiceSession()
+        // `as child` : les commandes suivantes viennent d'un compte standard (« enfant ») ; `as parent` : retour.
+        let child = ServiceClientInfo(uid: 502, isAdmin: false, account: "enfant")
+        var childSession = ServiceSession()
+        var asChild = false
         while let line = readLine() {
             let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
             guard let cmd = parts.first else { continue }
@@ -1044,9 +1048,20 @@ final class Service: @unchecked Sendable {
                         request = .setAccountCatalog(account: words[0], catalog: own)
                     }
                 case "uninstall": request = .uninstall
+                case "as": asChild = arg == "child"
+                case "password": request = .setPassword(arg.isEmpty ? nil : arg)   // `password` seul : le supprimer
+                case "unlock": request = .unlock(password: arg)
+                case "lock": request = .lock
+                case "can": request = .status   // ce que ce compte peut faire : voir la ligne « Test : … peut modifier »
                 default: log("Test : commande inconnue « \(cmd) »")
                 }
-                if let request, let data = try? ServiceReply.encoder.encode(request) { _ = handle(data, client: me, session: &session) }
+                guard let request, let data = try? ServiceReply.encoder.encode(request) else { return }
+                let answer = asChild ? handle(data, client: child, session: &childSession) : handle(data, client: me, session: &session)
+                guard ["can", "password", "unlock", "lock"].contains(cmd) || asChild,
+                      let r = try? ServiceReply.decoder.decode(ServiceReply.self, from: answer) else { return }
+                // Jamais le mot de passe lui-même : seulement ce que le service a répondu.
+                log("Test : \(asChild ? "enfant" : "parent"), \(cmd) : \(r.error.map { "refusé (\($0))" } ?? "accepté") ; "
+                    + "mot de passe \(r.hasPassword ? "oui" : "non"), peut modifier \(r.canModify ? "oui" : "non")")
             }
         }
     }

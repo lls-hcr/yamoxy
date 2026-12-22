@@ -349,11 +349,13 @@ struct Screenshotter {
         let scoped = Dashboard.html(.init(counters: model.monitorCounters, domainsOnLists: 413_289, summary: summary, logEnabled: true,
                                           version: model.appVersion, accounts: [("Camille Martin", mine), ("Lou", lou)]))
         snapshot(scoped, "dashboard-accounts", click: "document.querySelectorAll('.sc')[2].click()", into: dir)
+        // La même page en thème sombre : pour relire les contrastes sans attendre un Mac réglé en sombre.
+        snapshot(scoped, "dashboard-accounts-dark", click: "document.querySelectorAll('.sc')[2].click()", dark: true, into: dir)
     }
 
-    private func snapshot(_ html: String, _ name: String, click: String? = nil, into dir: URL) {
+    private func snapshot(_ html: String, _ name: String, click: String? = nil, dark: Bool = false, into dir: URL) {
         let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 900))
-        web.appearance = NSAppearance(named: .aqua)
+        web.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let w = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 1000, height: 900), styleMask: [.borderless], backing: .buffered, defer: false)
         w.contentView = web
         w.orderFrontRegardless()

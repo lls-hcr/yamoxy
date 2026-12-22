@@ -3538,3 +3538,49 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(n.choose(from: both, now: t0.addingTimeInterval(BlockNotifier.repeatInterval + 10))?.site == "relance.test")
     }
 }
+
+/// Le mot de passe parent survit à une mise à jour : des `profiles.json` écrits par d'anciennes versions
+/// (chacun produit par le code de la version indiquée, avec un mot de passe d'essai) sont relus tels quels.
+@Suite struct OldSettingsFileTests {
+    private static let password = "essai-6EFD1141"
+    private static let files: [(version: String, json: String)] = [
+        ("0.10.0", #"{"assignments":{},"defaultProfileID":"ce-mac","parentPassword":{"hash":"KjaKEAzUpiY8ZoveXrneaKrB5NUCgWwWTu4rBsOewwM=","iterations":210000,"salt":"Nuts+Wrp93jh1RfVj3Uriw=="},"profiles":[{"catalog":{"advanced":{"logBlocked":false,"proxyBypass":[]},"allowlist":[],"blockWhenClosed":false,"blockedDomains":["example.net"],"categories":[],"filteringEnabled":true,"hardenPrivoxy":true,"notifyBlocked":true,"refreshHours":24,"services":{},"strictMode":false},"id":"ce-mac","name":"Ce Mac"}],"takesOverSystemProxy":false,"version":1}"#),
+        ("0.10.6", #"{"adminsUnlocked":false,"assignments":{},"defaultProfileID":"ce-mac","parentPassword":{"hash":"qTD152+IUOTRXX4N6BORn0UwVnuEdiBX7lKtKnQrdJg=","iterations":210000,"salt":"LjKOZKPGYRy4b3YDnObw5w=="},"profiles":[{"catalog":{"advanced":{"logBlocked":false,"proxyBypass":[]},"allowlist":[],"blockWhenClosed":false,"blockedDomains":["example.net"],"categories":[],"filteringEnabled":true,"hardenPrivoxy":true,"notifyBlocked":true,"refreshHours":24,"services":{},"strictMode":false},"id":"ce-mac","name":"Ce Mac"}],"takesOverSystemProxy":false,"version":1}"#),
+        ("0.11.2", #"{"adminsUnlocked":false,"assignments":{},"defaultProfileID":"ce-mac","parentPassword":{"hash":"asloekIacMFvivW/n0YpxdlYDydC+pr2jyH6CwW9ZYQ=","iterations":210000,"salt":"fY3V51FZCeXR+xY/vKbtPw=="},"profiles":[{"catalog":{"advanced":{"logBlocked":false,"proxyBypass":[]},"allowlist":[],"blockWhenClosed":false,"blockedDomains":["example.net"],"categories":[],"filteringEnabled":true,"hardenPrivoxy":true,"notifyBlocked":true,"refreshHours":24,"services":{},"strictMode":false},"id":"ce-mac","name":"Ce Mac"}],"takesOverSystemProxy":false,"unfilteredAccounts":[],"version":1}"#)
+    ]
+
+    @Test func thePasswordWrittenByAnOlderVersionStillLocksTheSettings() throws {
+        for f in Self.files {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("profiles-\(f.version)-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: url) }
+            try Data(f.json.utf8).write(to: url)
+            let store = try ProfileStore.load(from: url)
+            #expect(store.isValid, "\(f.version)")
+            #expect(store.parentPassword?.verify(Self.password) == true, "\(f.version)")
+            #expect(store.parentPassword?.verify(Self.password + "x") == false, "\(f.version)")
+            #expect(store.profile(forAccount: "lou").catalog.blockedDomains == ["example.net"], "\(f.version)")
+            #expect(!store.adminsUnlocked && store.isFiltered(account: "lou"), "\(f.version)")
+
+            // Dans le service : l'enfant ne peut rien changer, le parent non plus sans le mot de passe.
+            var logic = ServiceLogic(store: store)
+            let child = ServiceClientInfo(uid: 502, isAdmin: false, account: "lou")
+            let parent = ServiceClientInfo(uid: 501, isAdmin: true, account: "camille")
+            var session = ServiceSession()
+            #expect(logic.handle(.status, client: child, session: &session).reply.hasPassword, "\(f.version)")
+            #expect(!logic.handle(.status, client: child, session: &session).reply.canModify, "\(f.version)")
+            #expect(!logic.handle(.status, client: parent, session: &session).reply.canModify, "\(f.version)")
+            #expect(logic.handle(.setPassword(nil), client: child, session: &session).reply.error != nil, "\(f.version)")
+            #expect(logic.handle(.unlock(password: "faux"), client: child, session: &session).reply.error != nil, "\(f.version)")
+            // Mode parent, dans le compte de l'enfant : le bon mot de passe ouvre, « Verrouiller » referme.
+            #expect(logic.handle(.unlock(password: Self.password), client: child, session: &session).reply.error == nil, "\(f.version)")
+            #expect(logic.handle(.status, client: child, session: &session).reply.canModify, "\(f.version)")
+            #expect(logic.handle(.lock, client: child, session: &session).reply.error == nil, "\(f.version)")
+            #expect(!logic.handle(.status, client: child, session: &session).reply.canModify, "\(f.version)")
+            #expect(logic.store.parentPassword == store.parentPassword, "\(f.version)")
+
+            // Réenregistré par la version actuelle, puis relu : toujours le même mot de passe.
+            try logic.store.save(to: url)
+            #expect(try ProfileStore.load(from: url).parentPassword?.verify(Self.password) == true, "\(f.version)")
+        }
+    }
+}
