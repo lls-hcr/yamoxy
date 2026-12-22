@@ -89,6 +89,12 @@ final class AppModel: ObservableObject {
     private let launchTeamID = AppUpdater.teamID(of: Bundle.main.bundleURL)
     /// Vrai pendant une relance sur place : quitter sans rien retirer (ni proxy, ni Privoxy).
     var relaunching = false
+    /// Le service ne semble pas être celui de cette app : pourquoi, depuis quand, et la réinscription a-t-elle
+    /// déjà été tentée (voir `repairServiceIfStranded`).
+    var stranded: (reason: ServiceRepair.Reason, since: Date)?
+    var serviceRepairTried = false
+    /// Le service est arrêté et macOS attend l'accord du parent dans Réglages Système pour le lancer.
+    @Published var serviceAwaitsApproval = false
     /// Installation du service système en cours (attente de l'approbation dans Réglages Système).
     @Published var serviceInstallBusy = false
     @Published var serviceInstallNote: String?

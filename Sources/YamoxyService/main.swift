@@ -77,7 +77,8 @@ final class Service: @unchecked Sendable {
     var uninstalled = false
     /// App supprimée sans désinstallation (voir `AppPresenceWatch`) : le service s'est mis en veille. Le proxy
     /// du Mac est retiré, mais les réglages restent sur le disque : si l'app revient, il reprend tel quel.
-    var presence = AppPresenceWatch()
+    /// Relevée toutes les 2 s : 5 absences de suite, soit 10 secondes sans l'app.
+    var presence = AppPresenceWatch(needed: 5)
     var suspended = false
     /// Le compte à l'écran n'est pas filtré (choix du parent) : Privoxy est en simple relais.
     var screenUnfiltered = false
@@ -608,7 +609,6 @@ final class Service: @unchecked Sendable {
     /// rafraîchissement des listes, proxy du Mac, état publié.
     func tick() {
         guard !idle else { relaunchIfAppIsBack(); return }
-        if suspendIfAppGone() { return }
         // Relevé frais d'abord, à part : Privoxy arrêté → relancé ; proxy du Mac déplacé → remis.
         refreshProbe { [self] in
             guard !idle else { return }
@@ -664,7 +664,7 @@ final class Service: @unchecked Sendable {
         if let err = suspend() {
             // Proxy non retiré : rien n'a été défait, nouvel essai après une nouvelle série de relevés.
             lastError = err; log(err)
-            presence = AppPresenceWatch()
+            presence = AppPresenceWatch(needed: presence.needed)
             return false
         }
         quitOtherApps(requestedBy: .max)   // aucune app n'a demandé cette veille : toutes n'ont plus rien à piloter
@@ -685,10 +685,29 @@ final class Service: @unchecked Sendable {
         return nil
     }
 
+    /// Au démarrage : l'app est à la corbeille. C'est le cas après un redémarrage du Mac, car macOS suit l'app
+    /// là où elle a été déplacée et lance le service depuis la corbeille.
+    /// - Aucun Yamoxy dans Applications : le parent a retiré l'app. Le service reste en veille, comme avant le
+    ///   redémarrage, au lieu de reprendre le proxy du Mac. Si le Mac a redémarré avant la mise en veille, le proxy
+    ///   pointe encore sur le filtre : il est retiré ici, pour ne pas couper internet.
+    /// - Un Yamoxy est installé : le parent a remplacé l'app à la main. Ce service continue de filtrer, jusqu'à
+    ///   ce que l'app installée refasse l'inscription (`ServiceRepair`).
+    func standbyIfInTrash() -> Bool {
+        guard AppPresenceWatch.isInTrash(Bundle.main.bundleURL) else { return false }
+        let installed = URL(fileURLWithPath: "/Applications/\(Brand.name).app")
+        if AppPresenceWatch.isPresent(installed), AppVersionWatch.isLaunchable(installed, expectedTeam: YamoxyService.teamID) {
+            log("App à la corbeille (\(Bundle.main.bundlePath)), une autre est installée : le service continue de filtrer")
+            return false
+        }
+        log("App à la corbeille (\(Bundle.main.bundlePath)) : le service reste en veille")
+        if let err = suspend() { lastError = err; log(err); return false }
+        return true
+    }
+
     /// En veille, le service reste en mémoire (launchd ne peut pas relancer un programme supprimé). L'app est
     /// remise au même endroit : il s'arrête, launchd le relance sur cette app, et il reprend avec ses réglages.
     func relaunchIfAppIsBack() {
-        guard suspended, AppPresenceWatch.isPresent(Bundle.main.bundleURL),
+        guard suspended, AppPresenceWatch.isInstalled(Bundle.main.bundleURL),
               AppVersionWatch.isLaunchable(Bundle.main.bundleURL, expectedTeam: YamoxyService.teamID) else { return }
         log("App de retour : le service se relance")
         exit(0)
@@ -789,6 +808,8 @@ final class Service: @unchecked Sendable {
         s.blockedServices = catalog.filteringEnabled ? catalog.blockedServices(at: now).map(\.id) : []
         s.firefoxLocked = probe.firefox
         s.applyingLists = applying
+        // En veille, plus aucun relevé : l'état dit ce qui est vrai, pas le dernier relevé d'avant la veille.
+        if suspended { s.standby = true; s.privoxyListening = false; s.systemProxyOK = false }
         return s
     }
 
@@ -1068,6 +1089,18 @@ final class Service: @unchecked Sendable {
 
     func shutdown() {
         log("Arrêt du service")
+        // Le Mac s'éteint alors que l'app vient d'être supprimée, avant la mise en veille : macOS ne relancera
+        // pas le service au démarrage suivant. Le proxy du Mac est retiré maintenant, sinon il pointerait sur un
+        // filtre absent : plus d'internet dans les navigateurs.
+        if Ctx.isRoot, !idle, !AppPresenceWatch.isPresent(Bundle.main.bundleURL) {
+            // Pendant l'extinction du Mac, le proxy appliqué n'est plus lisible : on lit les réglages enregistrés.
+            if SystemStatus.servicesUsingProxy(endpoint).isEmpty {
+                log("Arrêt sans l'app : aucun réseau du Mac ne passe par le filtre")
+            } else {
+                let err = SystemStatus.setSystemProxy(endpoint, enable: false, prompt: nil)
+                log(err.map { "Arrêt sans l'app : proxy du Mac non retiré (\($0))" } ?? "Arrêt sans l'app : proxy du Mac retiré, réglages gardés")
+            }
+        }
         controller?.stop(timeout: 2)
         // Désinstallé : un téléchargement de listes encore en cours a pu recréer le dossier juste après sa suppression.
         if uninstalled { removeFiles() }
@@ -1125,6 +1158,7 @@ func runService() -> Never {
 
     service.queue.async {
         service.startPrivoxy()
+        if service.standbyIfInTrash() { return }
         service.publish()
         // Proxy du Mac vérifié dès le démarrage, sans attendre la première minuterie.
         service.refreshProbe { service.syncProxy() }
@@ -1138,7 +1172,9 @@ func runService() -> Never {
     timer.resume()
     let blockTimer = DispatchSource.makeTimerSource(queue: service.queue)
     blockTimer.schedule(deadline: .now() + 5, repeating: 2, leeway: .milliseconds(500))
-    blockTimer.setEventHandler { service.pollBlocks() }
+    // Le même battement surveille la présence de l'app : supprimée, le proxy du Mac ne doit pas rester longtemps
+    // dirigé vers un filtre que macOS ne relancera plus.
+    blockTimer.setEventHandler { if !service.idle, !service.suspendIfAppGone() { service.pollBlocks() } }
     blockTimer.resume()
 
     // Dossier de test (hors root) : pas de XPC. Les mêmes demandes arrivent par l'entrée standard, une par ligne.

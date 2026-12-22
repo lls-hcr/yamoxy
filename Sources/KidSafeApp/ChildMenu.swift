@@ -144,7 +144,7 @@ struct ChildHeader: View {
             case .accountUnfiltered:
                 Label(L("account.unfiltered.child"), systemImage: "eye.slash")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            case .problem(.unreachable):
+            case .problem(.unreachable), .problem(.standby):
                 Problem(text: L("child.problem.unreachable"))
             case .problem(.privoxyDown):
                 Problem(text: L("child.problem.privoxy"))

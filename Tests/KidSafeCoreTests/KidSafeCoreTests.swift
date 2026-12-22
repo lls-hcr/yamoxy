@@ -2470,6 +2470,17 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
 
     /// Proxy enregistré partout mais pas appliqué par macOS (VPN, configuration réseau temporaire) : un état à part,
     /// puisque « Configurer » n'y peut rien.
+    /// En veille (app supprimée), le service le dit : jamais « protection active », quoi que disent les autres champs.
+    @Test func aServiceOnStandbyNeverCountsAsProtection() throws {
+        let standby = reply { $0.standby = true }
+        #expect(ServiceProtection.evaluate(standby, reachable: true, at: t0) == .problem(.standby))
+        #expect(!ServiceProtection.evaluate(standby, reachable: true, at: t0).isProtected)
+        #expect(ServiceProtection.evaluate(reply { $0.standby = true; $0.privoxyListening = false; $0.systemProxyOK = false },
+                                           reachable: true, at: t0) == .problem(.standby))
+        // Un service plus ancien ne publie pas ce champ.
+        #expect(ServiceProtection.evaluate(reply { $0.standby = nil }, reachable: true, at: t0) == .protected)
+    }
+
     @Test func aProxyThatMacOSDoesNotApplyIsItsOwnProblem() throws {
         let ignored = reply { $0.systemProxyOK = false; $0.proxyNotApplied = true }
         #expect(ServiceProtection.evaluate(ignored, reachable: true, at: t0) == .problem(.proxyNotApplied))
@@ -2860,6 +2871,56 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
     @Test func aRemovedAppIsReportedOnceTheThresholdIsReached() {
         #expect(run([false, false, false], needed: 2) == [false, true, true])
         #expect(AppPresenceWatch(needed: 0).needed == 1)
+    }
+
+    /// Après un redémarrage, macOS lance le service depuis la corbeille : l'app n'y compte pas comme installée.
+    @Test func anAppInTheTrashIsNotInstalled() throws {
+        #expect(AppPresenceWatch.isInTrash(URL(fileURLWithPath: "/Users/camille/.Trash/Yamoxy.app")))
+        #expect(AppPresenceWatch.isInTrash(URL(fileURLWithPath: "/Volumes/Disque/.Trashes/501/Yamoxy 2.app")))
+        #expect(!AppPresenceWatch.isInTrash(URL(fileURLWithPath: "/Applications/Yamoxy.app")))
+        #expect(!AppPresenceWatch.isInTrash(URL(fileURLWithPath: "/Users/camille/Trash/Yamoxy.app")))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("trash-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for dir in ["Applications", ".Trash"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("\(dir)/Yamoxy.app/Contents/MacOS"), withIntermediateDirectories: true)
+        }
+        #expect(AppPresenceWatch.isInstalled(root.appendingPathComponent("Applications/Yamoxy.app")))
+        #expect(AppPresenceWatch.isPresent(root.appendingPathComponent(".Trash/Yamoxy.app")))
+        #expect(!AppPresenceWatch.isInstalled(root.appendingPathComponent(".Trash/Yamoxy.app")))
+        #expect(!AppPresenceWatch.isInstalled(root.appendingPathComponent("Applications/Autre.app")))
+    }
+
+    /// Ce que l'app soupçonne en regardant le service : en veille, arrêté, ou resté sur une version plus ancienne.
+    @Test func theAppSuspectsAServiceThatIsNotItsOwn() {
+        func s(standby: Bool = false, unreachable: Bool = false, service: String? = "0.11.6", app: String = "0.11.6") -> ServiceRepair.Reason? {
+            ServiceRepair.suspicion(standby: standby, unreachable: unreachable, serviceVersion: service, appVersion: app)
+        }
+        #expect(s() == nil)
+        #expect(s(standby: true) == .standby)
+        #expect(s(unreachable: true, service: nil) == .stopped)
+        #expect(s(service: "0.11.5") == .olderCopy)            // lancé depuis l'ancienne app, restée à la corbeille
+        #expect(s(service: "0.11.7") == nil)                   // jamais de retour en arrière : c'est l'app qui est ancienne
+        #expect(s(service: nil) == nil)                        // pas encore de réponse
+        #expect(s(service: "0.11.5", app: "dev") == nil)       // app lancée hors de son paquet (tests)
+    }
+
+    /// L'app d'un administrateur refait l'inscription, et seulement quand il le faut.
+    @Test func aStrandedServiceIsRegisteredAgainOnlyWhenNeeded() {
+        func needed(_ reason: ServiceRepair.Reason, lasting: TimeInterval = 90, awaits: Bool = false, running: Bool = false,
+                    admin: Bool = true, tried: Bool = false) -> Bool {
+            ServiceRepair.needed(reason, lasting: lasting, awaitsApproval: awaits, serviceRunning: running, isAdmin: admin, alreadyTried: tried)
+        }
+        #expect(needed(.standby, running: true))               // en veille : son app a disparu, rien ne filtre
+        #expect(needed(.stopped))                              // aucun service ne tourne : programme disparu, ou inscription perdue
+        #expect(needed(.olderCopy, running: true))
+        #expect(!needed(.standby, lasting: 10))                // il se relance peut-être tout seul
+        #expect(!needed(.stopped, lasting: 29))
+        #expect(needed(.stopped, lasting: 30))
+        #expect(!needed(.olderCopy, lasting: 45))              // une mise à jour normale prend quelques secondes
+        #expect(!needed(.stopped, awaits: true))               // désactivé par le parent, ou accord déjà demandé
+        #expect(!needed(.stopped, running: true))              // mise à jour en cours : l'ancien service tourne
+        #expect(!needed(.standby, admin: false))               // compte de l'enfant
+        #expect(!needed(.olderCopy, tried: true))              // une seule fois par lancement
     }
 
     @Test func presenceIsReadOnDisk() throws {

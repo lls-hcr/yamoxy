@@ -90,7 +90,7 @@ public struct AppVersionWatch: Sendable, Equatable {
 /// tourne encore, mais macOS ne pourra plus le démarrer au prochain redémarrage du Mac, alors que le proxy
 /// du Mac pointerait toujours vers lui : plus d'internet dans les navigateurs. Le service se met donc en veille
 /// de lui-même, une fois l'absence confirmée par plusieurs relevés de suite (une mise à jour remplace l'app
-/// en quelques secondes, sans jamais atteindre ce seuil).
+/// sans la faire disparaître plus d'un instant). Si le Mac s'éteint avant, le service retire le proxy en s'arrêtant.
 public struct AppPresenceWatch: Sendable, Equatable {
     /// Nombre de relevés « absente » de suite avant de conclure.
     public let needed: Int
@@ -104,6 +104,15 @@ public struct AppPresenceWatch: Sendable, Equatable {
         misses += 1
         return misses >= needed
     }
+
+    /// L'app est-elle dans une corbeille (celle d'un compte, ou celle d'un autre disque) ? Après un redémarrage
+    /// du Mac, macOS retrouve l'app là où elle a été déplacée et lance le service depuis la corbeille.
+    public static func isInTrash(_ app: URL) -> Bool {
+        app.standardizedFileURL.pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" }
+    }
+
+    /// Installée : présente, et pas à la corbeille.
+    public static func isInstalled(_ app: URL) -> Bool { isPresent(app) && !isInTrash(app) }
 
     /// L'app est-elle encore à cet endroit ? Un seul de ses deux repères suffit (remplacement en cours).
     public static func isPresent(_ app: URL) -> Bool {

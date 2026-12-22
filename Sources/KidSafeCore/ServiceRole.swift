@@ -56,6 +56,44 @@ extension YamoxyService {
 }
 
 /// État de la protection vu par un compte, d'après la dernière réponse du service.
+/// Le service que macOS fait tourner n'est pas celui de l'app installée. macOS suit l'app qui a inscrit le
+/// service là où elle est déplacée : mise à la corbeille puis remplacée à la main, elle reste l'app du service,
+/// lancé depuis la corbeille au redémarrage suivant, jusqu'à ce que la corbeille soit vidée. Le service ne peut
+/// pas changer lui-même son inscription : c'est l'app d'un administrateur qui la refait.
+public enum ServiceRepair {
+    public enum Reason: Equatable, Sendable {
+        /// Le service répond « en veille » : son app a disparu de l'endroit d'où il a été lancé. Rien ne filtre.
+        case standby
+        /// Le service ne répond pas et aucun ne tourne : son programme n'existe plus, ou macOS a oublié son
+        /// inscription (app mise à la corbeille, puis Mac redémarré).
+        case stopped
+        /// Le service qui répond est celui d'une version plus ancienne que l'app, et il ne se met pas à jour.
+        case olderCopy
+    }
+
+    /// Durée pendant laquelle l'état doit durer avant d'agir : un service qui se relance tout seul (app remise
+    /// au même endroit, mise à jour) revient bien avant.
+    public static func patience(for reason: Reason) -> TimeInterval { reason == .olderCopy ? 60 : 30 }
+
+    /// Ce que l'app voit, sans rien demander à macOS. `appVersion` : celle de l'app installée qui regarde.
+    public static func suspicion(standby: Bool, unreachable: Bool, serviceVersion: String?, appVersion: String) -> Reason? {
+        if unreachable { return .stopped }
+        if standby { return .standby }
+        if let serviceVersion, UpdateChecker.isNewer(appVersion, than: serviceVersion) { return .olderCopy }
+        return nil
+    }
+
+    /// Faut-il refaire l'inscription ? Jamais deux fois par lancement, jamais depuis un compte standard. Service
+    /// arrêté : seulement si aucun ne tourne (pendant une mise à jour, l'ancien tourne encore) et si macOS
+    /// n'attend pas déjà l'accord du parent (`awaitsApproval` : service désactivé dans Réglages Système, ou
+    /// inscription déjà refaite) : là, seul le parent peut agir.
+    public static func needed(_ reason: Reason, lasting: TimeInterval, awaitsApproval: Bool, serviceRunning: Bool,
+                              isAdmin: Bool, alreadyTried: Bool) -> Bool {
+        guard isAdmin, !alreadyTried, lasting >= patience(for: reason) else { return false }
+        return reason != .stopped || (!awaitsApproval && !serviceRunning)
+    }
+}
+
 public enum ServiceProtection: Equatable, Sendable {
     case protected
     /// L'app vient d'être mise à jour et le service en mémoire est encore celui de l'ancienne version : macOS
@@ -82,6 +120,8 @@ public enum ServiceProtection: Equatable, Sendable {
         case proxyNotSet
         /// Le proxy est bien enregistré, mais macOS ne l'applique pas : le réécrire n'y change rien.
         case proxyNotApplied
+        /// Le service est en veille parce que son app a été supprimée : rien n'est filtré.
+        case standby
     }
 
     public var isProtected: Bool {
@@ -119,6 +159,7 @@ public enum ServiceProtection: Equatable, Sendable {
     }
 
     public static func evaluate(status: YamoxyService.Status, at now: Date = Date()) -> ServiceProtection {
+        if status.standby == true { return .problem(.standby) }
         if !status.privoxyListening { return .problem(.privoxyDown) }
         if !status.systemProxyOK { return .problem(status.proxyNotApplied == true ? .proxyNotApplied : .proxyNotSet) }
         if !status.filteringEnabled {

@@ -233,6 +233,7 @@ final class ServiceLink: ObservableObject {
         case .problem(.proxyNotSet): status.systemProxyOK = false
         case .problem(.proxyNotApplied): status.systemProxyOK = false; status.proxyNotApplied = true
         case .problem(.unreachable): break
+        case .problem(.standby): status.standby = true; status.privoxyListening = false; status.systemProxyOK = false
         }
         if case .protectedByAccount(let account) = protection {
             legacy = ProxyOwner(owner: .otherAccount(account), endpoint: .init(host: "127.0.0.1", port: 8128), filtering: true)

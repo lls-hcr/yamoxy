@@ -443,6 +443,9 @@ struct StatusHeader: View {
                 // Choix du parent : ce compte n'est pas filtré quand il est à l'écran.
                 Label(L("account.unfiltered.detail"), systemImage: "eye.slash")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if model.viaService, model.child.reachable, model.child.protection == .problem(.standby) {
+                // L'app avait été supprimée : le service s'est mis en veille. L'app d'un administrateur le réinscrit.
+                Problem(text: L("service.problem.standby"))
             } else if model.viaService, model.child.reachable, model.child.reply?.status == nil {
                 // Pas encore de réponse du service (app tout juste lancée, ou lecture en retard) : pas de verdict,
                 // et surtout pas les messages de la 0.9 avec un bouton « Configurer » qui n'y changerait rien.
@@ -451,7 +454,7 @@ struct StatusHeader: View {
             } else if model.viaService, !model.child.reachable {
                 // Service désactivé dans Réglages Système, ou arrêté : ce Mac n'est pas filtré.
                 HStack {
-                    Problem(text: L("service.problem.down"))
+                    Problem(text: model.serviceAwaitsApproval ? L("service.problem.approval", LoginItemsPane.name) : L("service.problem.down"))
                     Button(L("service.openSettings")) { SMAppService.openSystemSettingsLoginItems() }.accessibilityIdentifier("service.openSettings").controlSize(.small)
                 }
             } else if !model.viaService, model.installer == nil {

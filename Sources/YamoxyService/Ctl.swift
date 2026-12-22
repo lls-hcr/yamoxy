@@ -27,6 +27,7 @@ func runCtl() -> Never {
             var parts = ["\(name): \(r.error.map { "REFUSÉ(\($0.rawValue))" } ?? "ok")",
                          "motDePasse=\(r.hasPassword)", "peutModifier=\(r.canModify)"]
             if let c = r.catalog { parts.append("filtrage=\(c.filteringEnabled)"); parts.append("bloqués=\(c.blockedDomains)") }
+            if r.status?.standby == true { parts.append("veille=true") }
             if let retry = r.retryAfter { parts.append("attendre=\(Int(retry.timeIntervalSinceNow.rounded(.up)))s") }
             if let blocks = r.blocks { parts.append("journal=\(blocks.count) \(blocks.prefix(3).map(\.host))") }
             if let m = r.monitor {

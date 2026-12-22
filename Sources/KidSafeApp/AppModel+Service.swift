@@ -15,6 +15,7 @@ extension AppModel {
         viaService = true
         child.interval = 5
         child.onChange = { [weak self] in self?.absorbService() }
+        child.onTick = { [weak self] in self?.repairServiceIfStranded() }
         child.onBlock = { BlockSplash.shared.show(.init(site: $0.site, reason: $0.reason, key: $0.key)) }
         child.start(minimalUI: false)
     }
@@ -562,6 +563,66 @@ extension AppModel {
             serviceInstallNote = nil
             setupError = L("service.offer.restart")
         }
+    }
+
+    // MARK: - Service qui n'est pas celui de l'app installée
+
+    /// Cette app est-elle bien l'app installée ? Pas une copie ouverte depuis l'image disque ou la corbeille.
+    static var isInstalledCopy: Bool {
+        let path = Bundle.main.bundlePath
+        return AppPresenceWatch.isInstalled(Bundle.main.bundleURL) && !path.hasPrefix("/Volumes/") && !path.contains("/AppTranslocation/")
+    }
+
+    /// Toutes les 5 s. Le service est en veille, arrêté alors que macOS le dit activé, ou c'est celui d'une
+    /// version plus ancienne qui ne se met pas à jour : macOS le lance depuis une app qui n'est plus celle-ci
+    /// (voir `ServiceRepair`). L'app d'un administrateur refait l'inscription, une fois par lancement : macOS
+    /// lance alors le service de cette app, qui reprend avec ses réglages.
+    func repairServiceIfStranded() {
+        guard viaService, !Self.childMode, !Self.isToolMode, !serviceRepairTried, !relaunching, !serviceInstallBusy,
+              !isInstallingUpdate, Self.isInstalledCopy,
+              ProcessInfo.processInfo.environment["KIDSAFE_SUPPORT_DIR"] == nil else { return }
+        let protection = child.protection
+        let reason = ServiceRepair.suspicion(standby: child.reachable && protection == .problem(.standby),
+                                             unreachable: !child.reachable && protection == .problem(.unreachable),
+                                             serviceVersion: child.reachable ? child.reply?.status?.version : nil, appVersion: appVersion)
+        guard let reason else {
+            stranded = nil
+            if serviceAwaitsApproval { serviceAwaitsApproval = false }
+            return
+        }
+        if stranded?.reason != reason { stranded = (reason, Date()) }
+        let lasting = Date().timeIntervalSince(stranded?.since ?? Date())
+        guard lasting >= ServiceRepair.patience(for: reason) else { return }
+        serviceRepairTried = true
+        Task.detached {
+            let daemon = ServiceControl.daemon
+            let awaits = daemon.status == .requiresApproval
+            if ServiceRepair.needed(reason, lasting: lasting, awaitsApproval: awaits, serviceRunning: Self.serviceProcessRunning(),
+                                    isAdmin: YamoxyService.isAdmin(uid: getuid()), alreadyTried: false) {
+                NSLog("Yamoxy : le service n'est pas celui de cette app (%@, %@), réinscription auprès de macOS",
+                      "\(reason)", ServiceControl.describe(daemon.status))
+                try? await daemon.unregister()
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                do { try daemon.register() } catch { NSLog("Yamoxy : réinscription : %@", error.localizedDescription) }
+                NSLog("Yamoxy : service réinscrit, état %@", ServiceControl.describe(daemon.status))
+            }
+            // macOS attend l'accord du parent (app mise à la corbeille puis Mac redémarré : l'inscription était
+            // perdue) : le menu le dit, avec le bouton qui ouvre le bon réglage. Aucune fenêtre ne s'ouvre seule.
+            let approval = daemon.status == .requiresApproval
+            await MainActor.run { if self.serviceAwaitsApproval != approval { self.serviceAwaitsApproval = approval } }
+        }
+    }
+
+    /// Un service Yamoxy tourne-t-il sur ce Mac ?
+    nonisolated static func serviceProcessRunning() -> Bool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+        p.arguments = ["-x", "YamoxyService"]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return true }   // dans le doute, on ne touche à rien
+        p.waitUntilExit()
+        return p.terminationStatus == 0
     }
 
     // MARK: - Désinstallation
