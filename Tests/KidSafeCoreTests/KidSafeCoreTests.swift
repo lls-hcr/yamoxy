@@ -3387,3 +3387,66 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(BlockLog.recent(BlockLog.logFile(confDir: dir), limit: 1).map(\.requests) == [8])
     }
 }
+
+/// Pas de fenêtre « site bloqué » dans un compte pour une action faite dans un autre.
+@Suite struct BlockOwnerTests {
+    private let parent: UInt32 = 501, child: UInt32 = 502
+    private let site = "exemple-adulte.test"
+
+    @Test func aSingleSessionAlwaysOwnsItsBlocks() {
+        var o = BlockOwners()
+        #expect(o.owner(of: site, screen: parent, open: [parent]) == parent)
+        #expect(o.owner(of: site, screen: parent, open: [parent]) == parent)
+        // Sessions illisibles : comme avant, le compte à l'écran.
+        #expect(o.owner(of: "autre.test", screen: parent, open: []) == parent)
+    }
+
+    @Test func aBackgroundSessionKeepsTheSitesItAskedFor() {
+        var o = BlockOwners()
+        #expect(o.owner(of: site, screen: child, open: [parent, child]) == child)
+        // Le parent reprend la main ; le navigateur de l'enfant, resté ouvert, redemande le site.
+        let retry = o.owner(of: site, screen: parent, open: [parent, child])
+        #expect(retry == child)
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let alert = BlockAlert(site: site, reason: "Adultes", key: site, at: t0, uid: retry)
+        #expect(BlockAlert.visible(alert, to: parent, consoleUID: parent, now: t0.addingTimeInterval(1)) == nil)
+        #expect(BlockAlert.visible(alert, to: child, consoleUID: parent, now: t0.addingTimeInterval(1)) == nil)
+        // Des heures plus tard, au réveil du Mac : toujours à l'enfant.
+        #expect(o.owner(of: site, screen: parent, open: [parent, child]) == child)
+        // Un autre site, que le parent ouvre lui-même : à lui, avec sa fenêtre.
+        #expect(o.owner(of: "autre.test", screen: parent, open: [parent, child]) == parent)
+        // L'enfant revient à l'écran et rouvre le site : c'est le sien, il voit la fenêtre.
+        #expect(o.owner(of: site, screen: child, open: [parent, child]) == child)
+        // Fenêtre d'ouverture de session : le site connu reste à l'enfant, un site inconnu n'est à personne.
+        #expect(o.owner(of: site, screen: nil, open: [parent, child]) == child)
+        #expect(o.owner(of: "nouveau.test", screen: nil, open: [parent, child]) == nil)
+    }
+
+    @Test func aClosedSessionIsForgotten() {
+        var o = BlockOwners()
+        #expect(o.owner(of: site, screen: child, open: [parent, child]) == child)
+        // L'enfant a fermé sa session : le site ouvert ensuite par le parent est à lui.
+        #expect(o.owner(of: site, screen: parent, open: [parent]) == parent)
+        #expect(o.owner(of: site, screen: parent, open: [parent, child]) == parent)
+    }
+
+    @Test func theFileIsPrivateAndHoldsNoSiteName() throws {
+        var o = BlockOwners()
+        _ = o.owner(of: site, screen: child, open: [parent, child])
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("yamoxy-owners-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try o.save(to: url)
+        #expect(BlockOwners.load(from: url) == o)
+        #expect(try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int == 0o600)
+        #expect(!(try String(contentsOf: url, encoding: .utf8)).contains("exemple"))
+        #expect(BlockOwners.load(from: url.appendingPathExtension("absent")) == BlockOwners())
+    }
+
+    @Test func openSessionsAreReadFromTheConsoleUserState() {
+        let state: [String: Any] = ["Name": "camille", "UID": 501, "SessionInfo": [
+            ["kCGSSessionUserIDKey": 502, "kCGSSessionUserNameKey": "lou", "kCGSSessionOnConsoleKey": false],
+            ["kCGSSessionUserIDKey": 501, "kCGSSessionUserNameKey": "camille", "kCGSSessionOnConsoleKey": true]]]
+        #expect(BlockOwners.openSessions(in: state) == [501, 502])
+        #expect(BlockOwners.openSessions(in: nil).isEmpty && BlockOwners.openSessions(in: ["Name": "x"]).isEmpty)
+    }
+}

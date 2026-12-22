@@ -25,6 +25,9 @@ public enum YamoxyService {
     /// Suite des comptes passés à l'écran (voir `ScreenTimeline`) : lisible par root seulement.
     public static func timelineFile(in dir: URL = supportDir) -> URL { dir.appendingPathComponent("screen-timeline.json") }
 
+    /// Compte auquel chaque site bloqué est rattaché (voir `BlockOwners`) : lisible par root seulement.
+    public static func blockOwnersFile(in dir: URL = supportDir) -> URL { dir.appendingPathComponent("block-owners.json") }
+
     /// État publié par le service, lisible par tous les comptes (il ne contient aucun secret).
     public struct Status: Codable, Sendable, Equatable {
         public var version: String

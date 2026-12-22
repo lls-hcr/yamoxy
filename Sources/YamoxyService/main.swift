@@ -128,6 +128,11 @@ final class Service: @unchecked Sendable {
     var screenName: String?
     /// Qui était à l'écran, et quand : pour rattacher les blocages du journal à un compte (page du moniteur).
     var timeline = ScreenTimeline.load(from: YamoxyService.timelineFile(in: Ctx.dir))
+    /// Compte auquel chaque site bloqué est rattaché : pas de fenêtre chez un compte pour l'action d'un autre.
+    var blockOwners = BlockOwners.load(from: YamoxyService.blockOwnersFile(in: Ctx.dir))
+    /// Essais hors root : compte à l'écran et sessions ouvertes imposés (commandes `console` et `sessions`).
+    var testConsoleUID: UInt32?
+    var testSessions: Set<UInt32>?
     /// Prochain essai de téléchargement d'une liste manquante pour le compte à l'écran.
     var missingRetryAt: Date?
     /// Réglages appliqués : ceux du compte à l'écran (les siens s'il en a, sinon ceux du Mac).
@@ -292,6 +297,18 @@ final class Service: @unchecked Sendable {
         return uid
     }
 
+    /// Compte à l'écran pour la fenêtre « site bloqué » ; hors root, celui de la commande `console`.
+    func alertScreenUID() -> UInt32? {
+        Ctx.isRoot ? Self.consoleUID() : (testConsoleUID ?? getuid())
+    }
+
+    /// Comptes dont la session est ouverte, à l'écran ou en arrière-plan.
+    func openSessionUIDs() -> Set<UInt32> {
+        if !Ctx.isRoot { return testSessions ?? [getuid()] }
+        let info = SCDynamicStoreCopyValue(nil, "State:/Users/ConsoleUser" as CFString) as? [String: Any]
+        return BlockOwners.openSessions(in: info)
+    }
+
     /// Nom court du compte dont la session est à l'écran (nil à la fenêtre d'ouverture de session). Hors root
     /// (dossier de test), le compte qui a lancé le service, ou celui de la commande `screen`.
     func screenAccount() -> String? {
@@ -387,7 +404,16 @@ final class Service: @unchecked Sendable {
             return
         }
         guard let m = notifier.poll() else { return }
-        recentBlock = BlockAlert(site: m.site, reason: m.reason, key: m.key, at: Date(), uid: Self.consoleUID())
+        let screen = alertScreenUID()
+        let before = blockOwners
+        let owner = blockOwners.owner(of: m.key, screen: screen, open: openSessionUIDs())
+        if blockOwners != before { try? blockOwners.save(to: YamoxyService.blockOwnersFile(in: Ctx.dir)) }
+        recentBlock = BlockAlert(site: m.site, reason: m.reason, key: m.key, at: Date(), uid: owner)
+        guard owner == screen else {
+            // Site déjà demandé par un compte dont la session est restée ouverte : son navigateur le redemande.
+            log("Blocage venu d'une session en arrière-plan (compte \(owner.map(String.init) ?? "?")) : pas de fenêtre à l'écran")
+            return
+        }
         // Les apps ouvertes viennent chercher ce blocage tout de suite, au lieu d'attendre leur minuterie.
         notify_post(YamoxyService.blockSignal)
     }
@@ -756,7 +782,7 @@ final class Service: @unchecked Sendable {
             switch request {
             case .status: break
             case .recentBlock:   // lu toutes les 2 s par chaque app : pas de ligne au journal
-                reply.recentBlock = BlockAlert.visible(recentBlock, to: client.uid, consoleUID: Self.consoleUID(), now: Date())
+                reply.recentBlock = BlockAlert.visible(recentBlock, to: client.uid, consoleUID: alertScreenUID(), now: Date())
             default:
                 log("Demande \(Self.name(request)) du compte \(client.uid) : \(reply.error?.rawValue ?? "ok")")
             }
@@ -954,13 +980,17 @@ final class Service: @unchecked Sendable {
                     for i in c.categories.indices { c.categories[i].enabled = ids.contains(c.categories[i].id) }
                     request = .setCatalog(c)
                 case "recent":
-                    let a = BlockAlert.visible(recentBlock, to: getuid(), consoleUID: Self.consoleUID(), now: Date())
+                    let a = alertScreenUID().flatMap { BlockAlert.visible(recentBlock, to: $0, consoleUID: $0, now: Date()) }
                     log("Test : dernier blocage à montrer : \(a.map { "\($0.site) (\($0.reason))" } ?? "aucun")")
                 case "relaunch": log("Test : fin du service, Privoxy reste en marche"); exit(0)
                 case "activity":   // blocages comptés par compte, dans le journal du service
                     let a = ServiceActivity.make(entries: logFile.map(BlockLog.all) ?? [], timeline: timeline)
                     let parts = a.accounts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.total)" }
                     log("Test : blocages : tout \(a.all.total) ; " + (parts.isEmpty ? "aucun compte" : parts.joined(separator: " ; ")))
+                case "console":    // compte à l'écran pour la fenêtre « site bloqué » : `console 502`
+                    testConsoleUID = UInt32(arg)
+                case "sessions":   // sessions ouvertes : `sessions 501,502`
+                    testSessions = Set(arg.split(separator: ",").compactMap { UInt32($0) })
                 case "screen":   // compte à l'écran imposé : `screen lou`, `screen -` (fenêtre de connexion)
                     hasScreenOverride = true
                     screenOverride = arg == "-" || arg.isEmpty ? nil : arg

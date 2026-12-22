@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -7,7 +8,8 @@ public struct BlockAlert: Codable, Sendable, Equatable {
     public var reason: String
     public var key: String
     public var at: Date
-    /// Compte dont la session était à l'écran quand le site a été bloqué (nil : inconnu).
+    /// Compte auquel revient le blocage : celui qui était à l'écran, ou celui d'une session en arrière-plan
+    /// qui avait déjà demandé ce site (nil : inconnu).
     public var uid: UInt32?
     public init(site: String, reason: String, key: String, at: Date, uid: UInt32? = nil) {
         self.site = site; self.reason = reason; self.key = key; self.at = at; self.uid = uid
@@ -18,14 +20,59 @@ public struct BlockAlert: Codable, Sendable, Equatable {
 
     /// Le journal de Privoxy mêle les requêtes de tous les comptes. Un blocage n'est donc transmis qu'à l'app du
     /// compte qui est à l'écran (c'est presque toujours lui qui vient d'ouvrir le site), et seulement s'il est
-    /// tout récent : une app en arrière-plan, ou lancée plus tard, n'apprend rien. Il faut aussi que ce compte
-    /// ait été à l'écran au moment du blocage : un parent qui reprend la main quelques secondes après ne voit
-    /// pas la fenêtre destinée à l'enfant.
+    /// tout récent : une app en arrière-plan, ou lancée plus tard, n'apprend rien. Il faut aussi que le blocage
+    /// revienne à ce compte (`uid`, voir `BlockOwners`) : un parent qui reprend la main quelques secondes après
+    /// ne voit pas la fenêtre destinée à l'enfant, ni celle d'un site redemandé par une session en arrière-plan.
     public static func visible(_ alert: BlockAlert?, to uid: UInt32, consoleUID: UInt32?, now: Date) -> BlockAlert? {
         guard let alert, let consoleUID, consoleUID == uid else { return nil }
         if let seenBy = alert.uid, seenBy != uid { return nil }
         let age = now.timeIntervalSince(alert.at)
         return age >= 0 && age < freshness ? alert : nil
+    }
+}
+
+/// À quel compte revient un blocage quand plusieurs sessions sont ouvertes ?
+///
+/// Le journal de Privoxy ne dit pas quel compte a fait la requête. Or un navigateur resté ouvert dans une
+/// session en arrière-plan redemande ses pages (au réveil du Mac, par exemple) : sans précaution, la fenêtre
+/// « site bloqué » s'ouvrirait chez le compte à l'écran, pour une action faite dans un autre compte.
+///
+/// Règle : un site reste rattaché au compte qui était à l'écran quand il a été bloqué, tant que la session de
+/// ce compte est ouverte. Le même site bloqué pendant qu'un autre compte est à l'écran est alors pris pour une
+/// relance en arrière-plan : il revient au premier compte, et personne ne voit de fenêtre.
+public struct BlockOwners: Codable, Sendable, Equatable {
+    /// Empreinte du site → compte. Le nom du site n'est pas écrit sur le disque.
+    public private(set) var owners: [String: UInt32] = [:]
+    public init() {}
+
+    /// Compte auquel revient ce blocage. `screen` : compte à l'écran (nil à la fenêtre d'ouverture de session) ;
+    /// `open` : comptes dont la session est ouverte.
+    public mutating func owner(of key: String, screen: UInt32?, open: Set<UInt32>) -> UInt32? {
+        owners = owners.filter { open.contains($0.value) || $0.value == screen }   // session fermée : oubliée
+        let id = Self.fingerprint(key)
+        if let known = owners[id], known != screen { return known }
+        if let screen { owners[id] = screen }
+        return screen
+    }
+
+    static func fingerprint(_ key: String) -> String {
+        SHA256.hash(data: Data(key.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Comptes dont la session est ouverte, d'après `State:/Users/ConsoleUser` de macOS.
+    public static func openSessions(in consoleUser: [String: Any]?) -> Set<UInt32> {
+        let sessions = consoleUser?["SessionInfo"] as? [[String: Any]] ?? []
+        return Set(sessions.compactMap { ($0["kCGSSessionUserIDKey"] as? NSNumber)?.uint32Value })
+    }
+
+    public static func load(from url: URL) -> BlockOwners {
+        (try? JSONDecoder().decode(BlockOwners.self, from: Data(contentsOf: url))) ?? BlockOwners()
+    }
+
+    /// Lisible seulement par son propriétaire (root pour le service).
+    public func save(to url: URL) throws {
+        try JSONEncoder().encode(self).write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 }
 
