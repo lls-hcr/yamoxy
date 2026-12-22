@@ -59,13 +59,15 @@ struct AccountsList: View {
                     if choosing {
                         Toggle(L("setup.account.filtered"),
                                isOn: Binding(get: { !model.setupUnfiltered.contains(account.name) },
-                                             set: { model.setSetupFiltered(account.name, $0) }))
+                                             set: { model.setSetupFiltered(account.name, $0) })).accessibilityIdentifier("setup.account.filtered")
                             .toggleStyle(.checkbox)
+                            .accessibilityIdentifier("setup.account.filtered." + account.name)
                     } else if editable {
                         Toggle(L("setup.account.filtered"),
                                isOn: Binding(get: { !model.unfilteredAccounts.contains(account.name) },
-                                             set: { model.setAccountFiltered(account.name, $0) }))
+                                             set: { model.setAccountFiltered(account.name, $0) })).accessibilityIdentifier("setup.account.filtered")
                             .toggleStyle(.checkbox)
+                            .accessibilityIdentifier("setup.account.filtered." + account.name)
                             .help(L("setup.account.filtered.help"))
                     }
                 }
@@ -102,29 +104,29 @@ struct ServiceSetupView: View {
             status
             HStack {
                 if model.setupStep == .approval {
-                    Button(L("service.openSettings")) { SMAppService.openSystemSettingsLoginItems() }
+                    Button(L("service.openSettings")) { SMAppService.openSystemSettingsLoginItems() }.accessibilityIdentifier("service.openSettings")
                 }
                 Spacer()
                 switch model.setupStep {
                 case nil:
-                    Button(L("setup.later")) { close() }.keyboardShortcut(.cancelAction)
-                    Button(L("service.offer.install")) { model.startServiceInstall() }
+                    Button(L("setup.later")) { close() }.accessibilityIdentifier("setup.later").keyboardShortcut(.cancelAction)
+                    Button(L("service.offer.install")) { model.startServiceInstall() }.accessibilityIdentifier("service.offer.install")
                         .keyboardShortcut(.defaultAction).disabled(!model.canOfferService)
                 case .done?:
                     // Des comptes d'enfants : la suite logique est de les régler, c'est le bouton principal.
                     if model.scopedAccounts.isEmpty {
-                        Button(L("setup.close")) { close() }.keyboardShortcut(.defaultAction)
+                        Button(L("setup.close")) { close() }.accessibilityIdentifier("setup.close").keyboardShortcut(.defaultAction)
                     } else {
-                        Button(L("setup.close")) { close() }.keyboardShortcut(.cancelAction)
-                        Button(L("setup.accounts.settings")) { close(); model.openAccountSettings() }
+                        Button(L("setup.close")) { close() }.accessibilityIdentifier("setup.close").keyboardShortcut(.cancelAction)
+                        Button(L("setup.accounts.settings")) { close(); model.openAccountSettings() }.accessibilityIdentifier("setup.accounts.settings")
                             .keyboardShortcut(.defaultAction)
                     }
                 default:
                     if model.setupError != nil {
-                        Button(L("setup.retry")) { model.retryServiceSetup() }.keyboardShortcut(.defaultAction)
+                        Button(L("setup.retry")) { model.retryServiceSetup() }.accessibilityIdentifier("setup.retry").keyboardShortcut(.defaultAction)
                     } else if model.setupStep == .approval {
                         // L'attente peut durer : la fenêtre se ferme sans l'interrompre.
-                        Button(L("setup.later")) { close() }.keyboardShortcut(.cancelAction)
+                        Button(L("setup.later")) { close() }.accessibilityIdentifier("setup.later").keyboardShortcut(.cancelAction)
                     }
                 }
             }

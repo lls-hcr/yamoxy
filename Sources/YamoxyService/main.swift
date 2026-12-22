@@ -1153,7 +1153,17 @@ func runService() -> Never {
         listener.resume()
         xpc = (listener, delegate)
     }
-    withExtendedLifetime((signalSources, timer, blockTimer, xpc)) { dispatchMain() }
+    withExtendedLifetime((signalSources, timer, blockTimer, xpc)) { keepMainThreadAlive() }
+}
+
+/// Garde le fil principal en vie, dans sa boucle d'événements, au lieu de `dispatchMain()` qui le termine.
+/// Sous macOS 14, une fois le fil principal terminé, un fil de travail pouvait hériter de sa boucle d'événements
+/// (CoreFoundation la retrouve par l'adresse du fil, réutilisée) : `Process.waitUntilExit()` y tournait alors à
+/// vide sans fin. Vu dans le service après une mise à jour de l'app : un cœur à 100 % et plus aucun relevé.
+func keepMainThreadAlive() -> Never {
+    // Sans source, la boucle rendrait la main aussitôt.
+    RunLoop.main.add(Port(), forMode: .default)
+    while true { RunLoop.main.run(mode: .default, before: .distantFuture) }
 }
 
 runService()

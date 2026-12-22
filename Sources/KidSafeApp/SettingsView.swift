@@ -35,7 +35,7 @@ struct SettingsView: View {
                 Picker("", selection: $selection.tab) {
                     ForEach(tabs, id: \.tag) { Text($0.title).tag($0.tag) }
                 }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .pickerStyle(.segmented).labelsHidden().fixedSize().accessibilityIdentifier("settings.tabs")
                 .id(tabs.count)
                 GroupBox {
                     tabContent.padding(6).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -65,15 +65,15 @@ struct ScopeBar: View {
         VStack(alignment: .leading, spacing: 6) {
             // Quelques comptes : des onglets, tous visibles. Davantage : un menu.
             if model.scopedAccounts.count <= 4 {
-                Picker("", selection: choice) { entries }.pickerStyle(.segmented).labelsHidden()
+                Picker("", selection: choice) { entries }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("scope.label")
             } else {
-                Picker(L("scope.label"), selection: choice) { entries }.fixedSize()
+                Picker(L("scope.label"), selection: choice) { entries }.accessibilityIdentifier("scope.label").fixedSize()
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 if let name = model.editingOwnRules {
-                    Button(L("scope.remove")) { model.removeOwnRules(name) }.controlSize(.small)
+                    Button(L("scope.remove")) { model.removeOwnRules(name) }.accessibilityIdentifier("scope.remove").controlSize(.small)
                 }
             }
         }
@@ -122,7 +122,7 @@ struct LockBanner: View {
             Image(systemName: "lock.fill")
             Text(L("app.lock.banner")).font(.callout)
             Spacer()
-            Button(L("app.lock.unlock")) { _ = model.requireUnlock() }
+            Button(L("app.lock.unlock")) { _ = model.requireUnlock() }.accessibilityIdentifier("app.lock.unlock")
         }
         .padding(10)
         .background(Color.orange.opacity(0.15))
@@ -169,7 +169,7 @@ struct ListsTab: View {
                     Text(verbatim: line.text).font(.caption).foregroundStyle(line.failed ? Color.orange : Color.secondary)
                         .multilineTextAlignment(.trailing)
                 }
-                Button(L("app.updateNow")) { model.refreshListsManually() }
+                Button(L("app.updateNow")) { model.refreshListsManually() }.accessibilityIdentifier("app.updateNow")
                     .disabled(model.isApplying || !model.engineReady || !model.catalog.filteringEnabled)
             }
             }
@@ -192,7 +192,7 @@ struct ResetDefaultsButton: View {
     @EnvironmentObject var model: AppModel
     var scope: AppModel.DefaultsScope
     var body: some View {
-        Button(L("reset.button")) { model.resetToDefaults(scope) }
+        Button(L("reset.button")) { model.resetToDefaults(scope) }.accessibilityIdentifier("reset.button")
             .help(L("reset.\(scope.rawValue).message"))
     }
 }
@@ -352,16 +352,16 @@ struct DomainsTab: View {
         VStack(alignment: .leading, spacing: 10) {
             // Vue d'un compte : son mode strict se règle ici (pour le Mac, il est dans Général).
             if model.editingAccount != nil {
-                Toggle(L("app.general.strict"), isOn: Binding(get: { model.catalog.strictMode }, set: { model.setStrictMode($0) }))
+                Toggle(L("app.general.strict"), isOn: Binding(get: { model.catalog.strictMode }, set: { model.setStrictMode($0) })).accessibilityIdentifier("app.general.strict")
                 Text(L("app.general.strictHelp")).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(alignment: .top, spacing: 16) {
                 DomainColumn(title: L("app.domains.blocked"), help: L("app.domains.blockedHelp"), symbol: "hand.raised.fill",
-                             tint: .red, entry: blockEntry, domains: model.catalog.blockedDomains,
+                             tint: .red, testID: "domains.blocked", entry: blockEntry, domains: model.catalog.blockedDomains,
                              add: model.addBlocked, remove: model.removeBlocked)
                 DomainColumn(title: L("app.tab.allow"), help: L("app.allow.help"), symbol: "checkmark.seal.fill",
-                             tint: .green, entry: allowEntry, domains: model.catalog.allowlist,
+                             tint: .green, testID: "domains.allowed", entry: allowEntry, domains: model.catalog.allowlist,
                              add: model.addAllowed, remove: model.removeAllowed)
             }
             TabFooter(scope: .domains)
@@ -374,6 +374,8 @@ struct DomainColumn: View {
     var help: String
     var symbol: String
     var tint: Color
+    /// Préfixe des identifiants invisibles de la colonne, pour les essais automatiques.
+    var testID: String
     @ObservedObject var entry: TextEntry
     var domains: [String]
     var add: (String) -> Bool
@@ -384,8 +386,8 @@ struct DomainColumn: View {
             Label(title, systemImage: symbol).font(.headline).foregroundStyle(tint)
             Text(help).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
-                TextField(L("app.allow.placeholder"), text: $entry.text).onSubmit(submit)
-                Button(L("app.add"), action: submit).disabled(entry.text.isEmpty)
+                TextField(L("app.allow.placeholder"), text: $entry.text).accessibilityIdentifier(testID + ".field").onSubmit(submit)
+                Button(L("app.add"), action: submit).accessibilityIdentifier(testID + ".add").disabled(entry.text.isEmpty)
             }
             List {
                 if domains.isEmpty { Text(L("app.domains.empty")).foregroundStyle(.secondary) }
@@ -394,6 +396,7 @@ struct DomainColumn: View {
                         Text(d)
                         Spacer()
                         Button { remove(d) } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless)
+                            .accessibilityIdentifier(testID + ".remove." + d)
                     }
                 }
             }
@@ -414,7 +417,7 @@ struct BlockMessageSetting: View {
     var body: some View {
         // Avec le service, le journal des blocages n'est plus lisible par les comptes : pas de message par site.
         if !model.viaService {
-            Toggle(L("app.general.notify"), isOn: Binding(get: { model.catalog.notifyBlocked }, set: { model.setNotifyBlocked($0) }))
+            Toggle(L("app.general.notify"), isOn: Binding(get: { model.catalog.notifyBlocked }, set: { model.setNotifyBlocked($0) })).accessibilityIdentifier("app.general.notify")
             Text(L("app.general.notifyHelp")).font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -438,13 +441,13 @@ struct ProtectionSettings: View {
                 Text(L("setup.account.filtered.help")).font(.caption).foregroundStyle(.secondary)
             } else {
                 Toggle(L("protect.blockWhenClosed"), isOn: Binding(get: { model.catalog.keepsProxyWhenClosed },
-                                                                   set: { model.setBlockWhenClosed($0) }))
+                                                                   set: { model.setBlockWhenClosed($0) })).accessibilityIdentifier("protect.blockWhenClosed")
                     .disabled(!model.hasPassword)
                 Text(L(model.hasPassword ? "protect.blockWhenClosedHelp" : "protect.needsPassword"))
                     .font(.caption).foregroundStyle(.secondary)
                 if model.canOfferService {
                     HStack {
-                        Button(L(model.singleAccount ? "service.offer.menu.single" : "service.offer.menu")) { model.showServiceSetup() }
+                        Button(L(model.singleAccount ? "service.offer.menu.single" : "service.offer.menu")) { model.showServiceSetup() }.accessibilityIdentifier("service.offer.menu")
                         if model.serviceInstallBusy { ProgressView().controlSize(.small) }
                     }
                     Text(model.serviceInstallNote ?? L("service.offer.help")).font(.caption).foregroundStyle(.secondary)
@@ -456,7 +459,7 @@ struct ProtectionSettings: View {
                         if model.firefoxBusy { ProgressView().controlSize(.small) }
                         Text(L(model.firefoxLocked ? "firefox.locked" : "firefox.unlocked"))
                             .foregroundStyle(model.firefoxLocked ? Color.secondary : Color.orange)
-                        Button(L(model.firefoxLocked ? "firefox.unlock" : "firefox.lock")) { model.setFirefoxLock(!model.firefoxLocked) }
+                        Button(L(model.firefoxLocked ? "firefox.unlock" : "firefox.lock")) { model.setFirefoxLock(!model.firefoxLocked) }.accessibilityIdentifier("firefox.lock")
                             .disabled(model.firefoxBusy)
                     }
                 }
@@ -488,10 +491,10 @@ struct GeneralTab: View {
     private var form: some View {
         Form {
             Section(L("app.general.protection")) {
-                Toggle(L("app.menu.filtering"), isOn: Binding(get: { model.catalog.filteringEnabled }, set: { model.setFiltering($0) }))
-                Toggle(L("app.general.strict"), isOn: Binding(get: { model.catalog.strictMode }, set: { model.setStrictMode($0) }))
+                Toggle(L("app.menu.filtering"), isOn: Binding(get: { model.catalog.filteringEnabled }, set: { model.setFiltering($0) })).accessibilityIdentifier("app.menu.filtering")
+                Toggle(L("app.general.strict"), isOn: Binding(get: { model.catalog.strictMode }, set: { model.setStrictMode($0) })).accessibilityIdentifier("app.general.strict")
                 Text(L("app.general.strictHelp")).font(.caption).foregroundStyle(.secondary)
-                Toggle(L("app.login.toggle"), isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
+                Toggle(L("app.login.toggle"), isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) })).accessibilityIdentifier("app.login.toggle")
                 Text(L(model.viaService ? "service.login.help" : "app.login.help")).font(.caption).foregroundStyle(.secondary)
                 BlockMessageSetting()
                 if model.loginItemStatus == .requiresApproval {
@@ -499,7 +502,7 @@ struct GeneralTab: View {
                 }
                 Picker(L("app.general.refresh"), selection: Binding(get: { model.catalog.refreshHours }, set: { model.setRefreshHours($0) })) {
                     ForEach(Catalog.refreshChoices, id: \.self) { Text(L("app.refresh.\($0)")).tag($0) }
-                }
+                }.accessibilityIdentifier("app.general.refresh")
                 if let date = model.status.lastApplied {
                     LabeledContent(L("app.general.lastUpdate")) { Text(formatDate(date, date: .abbreviated, time: .shortened)) }
                 }
@@ -507,13 +510,13 @@ struct GeneralTab: View {
             Section(L("app.password.section")) {
                 Text(L("app.password.help")).font(.caption).foregroundStyle(.secondary)
                 HStack {
-                    Button(model.hasPassword ? L("app.password.change") : L("app.password.set")) { model.setPassword() }
-                    if model.hasPassword { Button(L("app.password.remove")) { model.removePassword() } }
+                    Button(model.hasPassword ? L("app.password.change") : L("app.password.set")) { model.setPassword() }.accessibilityIdentifier("app.password.set")
+                    if model.hasPassword { Button(L("app.password.remove")) { model.removePassword() }.accessibilityIdentifier("app.password.remove") }
                 }
                 // Avec le service (tous les comptes protégés) : le mot de passe peut ne viser que les comptes standard.
                 if model.viaService, model.hasPassword {
                     Toggle(L("app.password.adminsUnlocked"),
-                           isOn: Binding(get: { model.adminsUnlocked }, set: { model.setAdminsUnlocked($0) }))
+                           isOn: Binding(get: { model.adminsUnlocked }, set: { model.setAdminsUnlocked($0) })).accessibilityIdentifier("app.password.adminsUnlocked")
                     Text(L("app.password.adminsUnlocked.help")).font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -528,9 +531,9 @@ struct GeneralTab: View {
                 LabeledContent(L("app.general.running")) { Text(model.privoxyRunning ? L("app.yes") : L("app.no")) }
                 LabeledContent(L("app.general.systemProxy")) { Text(model.systemProxyOK ? L("app.yes") : L("app.no")) }
                 HStack {
-                    Button(L("app.proxy.configure")) { model.configureSystemProxy(true) }
-                    Button(L("app.proxy.remove")) { model.configureSystemProxy(false) }
-                    Button(L("app.general.check")) { model.checkSystemProxy() }
+                    Button(L("app.proxy.configure")) { model.configureSystemProxy(true) }.accessibilityIdentifier("app.proxy.configure")
+                    Button(L("app.proxy.remove")) { model.configureSystemProxy(false) }.accessibilityIdentifier("app.proxy.remove")
+                    Button(L("app.general.check")) { model.checkSystemProxy() }.accessibilityIdentifier("app.general.check")
                 }
                 .disabled(!model.engineReady || model.proxyBusy)
                 if let s = model.proxyActionStatus { ProxyActionStatusLine(status: s) }
@@ -539,14 +542,14 @@ struct GeneralTab: View {
                 LabeledContent(L("updates.current")) { Text(model.appVersion) }
                 Text(.init(L("app.nameOrigin"))).font(.caption).foregroundStyle(.secondary)
                 if model.canCheckUpdates {
-                    Toggle(L("updates.auto"), isOn: $model.autoUpdateCheck)
-                    Toggle(L("autoupdate.toggle"), isOn: $model.autoInstallUpdates)
+                    Toggle(L("updates.auto"), isOn: $model.autoUpdateCheck).accessibilityIdentifier("updates.auto")
+                    Toggle(L("autoupdate.toggle"), isOn: $model.autoInstallUpdates).accessibilityIdentifier("autoupdate.toggle")
                         .disabled(!model.autoUpdateCheck || !model.canAutoInstall)
                     if !model.canAutoInstall {
                         Text(L("autoupdate.cannot")).font(.caption).foregroundStyle(.secondary)
                     }
                     HStack {
-                        Button(L("updates.checkNow")) { model.checkForUpdates() }.disabled(model.isCheckingUpdates)
+                        Button(L("updates.checkNow")) { model.checkForUpdates() }.accessibilityIdentifier("updates.checkNow").disabled(model.isCheckingUpdates)
                         if model.isCheckingUpdates { ProgressView().controlSize(.small) }
                         Spacer()
                         if let d = model.lastUpdateCheck {
@@ -563,14 +566,14 @@ struct GeneralTab: View {
             }
             Section(L("app.uninstall.section")) {
                 Text(L("app.uninstall.help")).font(.caption).foregroundStyle(.secondary)
-                Button(role: .destructive) { model.uninstall() } label: { Label(L("app.uninstall.button"), systemImage: "trash") }
+                Button(role: .destructive) { model.uninstall() } label: { Label(L("app.uninstall.button"), systemImage: "trash") }.accessibilityIdentifier("app.uninstall.button")
             }
             Section(L("app.general.language")) {
                 Picker(L("app.general.language"), selection: $model.language) {
                     Text(L("app.general.langSystem")).tag(AppModel.Language.system)
                     Text("Français").tag(AppModel.Language.fr)
                     Text("English").tag(AppModel.Language.en)
-                }
+                }.accessibilityIdentifier("app.general.language")
                 .labelsHidden()
             }
             .id("language")

@@ -243,10 +243,11 @@ struct FullMenu: View {
                 Text(L("app.menu.filtering")).font(.headline)
             }
             .toggleStyle(StateSwitchStyle())
+            .accessibilityIdentifier("app.menu.filtering")
             .disabled(!model.engineReady || model.managingAccount != nil)
 
             if model.catalog.filteringEnabled {
-                PauseMenu().disabled(!model.engineReady || model.managingAccount != nil)
+                PauseMenu().accessibilityIdentifier("app.pause.menu").disabled(!model.engineReady || model.managingAccount != nil)
             }
             if model.filtersOtherAccounts {
                 Text(L("owner.allAccounts")).font(.caption).foregroundStyle(.secondary)
@@ -259,6 +260,7 @@ struct FullMenu: View {
                 Text(L("app.login.toggle")).font(.callout)
             }
             .toggleStyle(.checkbox)
+            .accessibilityIdentifier("app.login.toggle")
 
             if let err = model.lastError {
                 Text(err).font(.caption).foregroundStyle(.red).lineLimit(4).textSelection(.enabled)
@@ -266,34 +268,34 @@ struct FullMenu: View {
 
             Divider()
             VStack(alignment: .leading, spacing: 2) {
-                MenuRow(title: L("app.updateNow"), symbol: "arrow.clockwise", busy: model.isApplying) { model.refreshListsManually() }
+                MenuRow(title: L("app.updateNow"), symbol: "arrow.clockwise", busy: model.isApplying) { model.refreshListsManually() }.accessibilityIdentifier("app.updateNow")
                     .disabled(model.isApplying || !model.engineReady || !model.catalog.filteringEnabled)
-                MenuRow(title: L("app.menu.settings"), symbol: "gearshape") { panel.close(); model.openSettings() }
-                MenuRow(title: L("mon.menu"), symbol: "gauge.with.dots.needle.33percent") { panel.close(); model.openMonitor() }
-                MenuRow(title: L("app.menu.testPrivoxy"), symbol: "stethoscope") { panel.close(); model.openPrivoxyTestPage() }
-                MenuRow(title: L("guide.menu"), symbol: "book") { panel.close(); model.openGuide() }
+                MenuRow(title: L("app.menu.settings"), symbol: "gearshape") { panel.close(); model.openSettings() }.accessibilityIdentifier("app.menu.settings")
+                MenuRow(title: L("mon.menu"), symbol: "gauge.with.dots.needle.33percent") { panel.close(); model.openMonitor() }.accessibilityIdentifier("mon.menu")
+                MenuRow(title: L("app.menu.testPrivoxy"), symbol: "stethoscope") { panel.close(); model.openPrivoxyTestPage() }.accessibilityIdentifier("app.menu.testPrivoxy")
+                MenuRow(title: L("guide.menu"), symbol: "book") { panel.close(); model.openGuide() }.accessibilityIdentifier("guide.menu")
                 if model.canSendFeedback { FeedbackRow(panel: panel) }
                 if model.websiteURL != nil {
-                    MenuRow(title: L("app.menu.website"), symbol: "globe") { panel.close(); model.open(model.websiteURL) }
+                    MenuRow(title: L("app.menu.website"), symbol: "globe") { panel.close(); model.open(model.websiteURL) }.accessibilityIdentifier("app.menu.website")
                 }
                 if model.sourceURL != nil {
-                    MenuRow(title: L("app.menu.source"), symbol: "chevron.left.forwardslash.chevron.right") { panel.close(); model.open(model.sourceURL) }
+                    MenuRow(title: L("app.menu.source"), symbol: "chevron.left.forwardslash.chevron.right") { panel.close(); model.open(model.sourceURL) }.accessibilityIdentifier("app.menu.source")
                 }
                 if model.donateURL != nil {
-                    MenuRow(title: L("app.donate"), symbol: "heart") { panel.close(); model.donate() }
+                    MenuRow(title: L("app.donate"), symbol: "heart") { panel.close(); model.donate() }.accessibilityIdentifier("app.donate")
                 }
                 if model.isInstallingUpdate {
-                    MenuRow(title: L("autoupdate.installing"), symbol: "arrow.down.app", busy: true) {}
+                    MenuRow(title: L("autoupdate.installing"), symbol: "arrow.down.app", busy: true) {}.accessibilityIdentifier("autoupdate.installing")
                 } else if let update = model.availableUpdate {
-                    MenuRow(title: L("updates.menuAvailable", update.version), symbol: "sparkles") { panel.close(); model.offerUpdate(update) }
+                    MenuRow(title: L("updates.menuAvailable", update.version), symbol: "sparkles") { panel.close(); model.offerUpdate(update) }.accessibilityIdentifier("updates.menuAvailable")
                 }
                 if model.canCheckUpdates {
                     MenuRow(title: L("app.checkUpdates"), symbol: "arrow.down.circle", busy: model.isCheckingUpdates) {
                         panel.close(); model.checkForUpdates()
-                    }
+                    }.accessibilityIdentifier("app.checkUpdates")
                 }
                 Divider().padding(.vertical, 4)
-                MenuRow(title: L("app.quit"), symbol: "power") { model.quit() }
+                MenuRow(title: L("app.quit"), symbol: "power") { model.quit() }.accessibilityIdentifier("app.quit")
                 Text(model.versionLabel)
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
@@ -450,7 +452,7 @@ struct StatusHeader: View {
                 // Service désactivé dans Réglages Système, ou arrêté : ce Mac n'est pas filtré.
                 HStack {
                     Problem(text: L("service.problem.down"))
-                    Button(L("service.openSettings")) { SMAppService.openSystemSettingsLoginItems() }.controlSize(.small)
+                    Button(L("service.openSettings")) { SMAppService.openSystemSettingsLoginItems() }.accessibilityIdentifier("service.openSettings").controlSize(.small)
                 }
             } else if !model.viaService, model.installer == nil {
                 Problem(text: L("app.problem.noPrivoxy"))
@@ -462,7 +464,7 @@ struct StatusHeader: View {
                 } else if !model.systemProxyOK {
                     HStack {
                         Problem(text: L("app.problem.noProxy"))
-                        Button(L("app.proxy.configure")) { model.configureSystemProxy(true) }.controlSize(.small)
+                        Button(L("app.proxy.configure")) { model.configureSystemProxy(true) }.accessibilityIdentifier("app.proxy.configure").controlSize(.small)
                     }
                 }
             }
@@ -547,6 +549,7 @@ struct CategoryToggle: View {
                     }
                 }
             }
+            .accessibilityIdentifier("category." + category.id)
             .toggleStyle(.checkbox)
             Spacer()
             if !compact {
@@ -721,8 +724,8 @@ struct AddListMenu: View {
             Menu(L("app.add.themes")) { items(Catalog.themeLibrary) }
             Menu(L("app.add.others")) { items(Catalog.otherLibrary) }
             Divider()
-            Button(L("app.add.url")) { ui.showURL = true }
-            Button(L("app.add.file")) { model.addFromFile() }
+            Button(L("app.add.url")) { ui.showURL = true }.accessibilityIdentifier("app.add.url")
+            Button(L("app.add.file")) { model.addFromFile() }.accessibilityIdentifier("app.add.file")
         } label: {
             Label(L("app.add.title"), systemImage: "plus")
         }
@@ -751,8 +754,8 @@ struct AddURLForm: View {
             Text(L("app.add.formats")).font(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()
-                Button(L("app.cancel")) { isPresented = false }
-                Button(L("app.add")) { if model.addFromURL(name: form.name, url: form.url) { isPresented = false } }
+                Button(L("app.cancel")) { isPresented = false }.accessibilityIdentifier("app.cancel")
+                Button(L("app.add")) { if model.addFromURL(name: form.name, url: form.url) { isPresented = false } }.accessibilityIdentifier("app.add")
                     .keyboardShortcut(.defaultAction)
                     .disabled(form.name.isEmpty || form.url.count < 12)
             }
@@ -840,7 +843,7 @@ struct FeedbackRow: View {
                 panel.close()
                 if model.feedbackEmail != nil { model.sendFeedbackByEmail() } else { model.sendFeedbackOnGitHub() }
             }
-        }
+        }.accessibilityIdentifier("app.feedback")
     }
 }
 

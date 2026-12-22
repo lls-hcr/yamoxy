@@ -78,18 +78,18 @@ struct ChildMenu: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 6).padding(.bottom, 4)
                     if child.reply?.status?.filteringEnabled == false {
-                        MenuRow(title: L("child.parent.resume"), symbol: "play.circle") { model.childResume() }
+                        MenuRow(title: L("child.parent.resume"), symbol: "play.circle") { model.childResume() }.accessibilityIdentifier("child.parent.resume")
                     } else {
-                        ChildPauseMenu()
+                        ChildPauseMenu().accessibilityIdentifier("app.pause.menu")
                     }
-                    MenuRow(title: L("child.allow.menu"), symbol: "checkmark.shield") { panel.close(); model.childAllowSite() }
-                    MenuRow(title: L("app.lock.lockNow"), symbol: "lock.fill") { model.leaveParentMode() }
+                    MenuRow(title: L("child.allow.menu"), symbol: "checkmark.shield") { panel.close(); model.childAllowSite() }.accessibilityIdentifier("child.allow.menu")
+                    MenuRow(title: L("app.lock.lockNow"), symbol: "lock.fill") { model.leaveParentMode() }.accessibilityIdentifier("app.lock.lockNow")
                 } else {
                     // Filtré par le Yamoxy d'un autre compte : le service n'y changerait rien, pas de mode parent.
-                    MenuRow(title: L("child.parent.menu"), symbol: "lock") { panel.close(); model.enterParentMode() }
+                    MenuRow(title: L("child.parent.menu"), symbol: "lock") { panel.close(); model.enterParentMode() }.accessibilityIdentifier("child.parent.menu")
                         .disabled(!child.reachable || child.filteredByAccount)
                 }
-                MenuRow(title: L("guide.menu"), symbol: "book") { panel.close(); model.openGuide() }
+                MenuRow(title: L("guide.menu"), symbol: "book") { panel.close(); model.openGuide() }.accessibilityIdentifier("guide.menu")
                 Text(model.versionLabel)
                     .font(.caption2).foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity, alignment: .center)
