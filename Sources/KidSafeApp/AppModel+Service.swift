@@ -49,6 +49,12 @@ extension AppModel {
                 if self.macAccounts != accounts { self.macAccounts = accounts }
             }
         }
+        // « Installer » cliqué dans ce compte, accord donné pendant que l'app était fermée : même suite que
+        // si elle avait été ouverte.
+        if Self.prefs.bool(forKey: Self.installRequestedKey) {
+            Self.prefs.removeObject(forKey: Self.installRequestedKey)
+            Self.prefs.set(true, forKey: Self.adoptPendingKey)
+        }
         // Passage au service en cours : la fenêtre reprend là où l'app s'était relancée.
         if Self.prefs.bool(forKey: Self.adoptPendingKey), Self.env["KIDSAFE_NO_ADOPT"] == nil {
             setupStep = .settings
@@ -427,6 +433,7 @@ extension AppModel {
 
     private func finishServiceSetup() {
         Self.prefs.removeObject(forKey: Self.adoptPendingKey)
+        Self.prefs.removeObject(forKey: Self.installRequestedKey)
         setupError = nil
         setupStep = .done
         lastError = nil
@@ -460,6 +467,9 @@ extension AppModel {
 
     /// Posé quand le parent accepte l'installation du service ; la reprise se fait au lancement suivant.
     static let adoptPendingKey = "serviceAdoptPending"
+    /// Posé au clic sur « Installer », jusqu'à ce que le service réponde : l'accord peut venir bien plus tard,
+    /// app ouverte ou non.
+    static let installRequestedKey = "serviceInstallRequested"
     /// La fenêtre a déjà été présentée d'office une fois dans ce compte.
     static let offerSeenKey = "serviceOfferSeen"
 
@@ -499,25 +509,40 @@ extension AppModel {
             }
         }
         if daemon.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        Self.prefs.set(true, forKey: Self.installRequestedKey)
+        waitForServiceInstall()
+    }
+
+    /// Attend que le service réponde, sans limite de temps : tant que macOS garde la demande, un accord donné
+    /// tard (mot de passe administrateur à retrouver, pause) est suivi comme un accord immédiat. Tant que le
+    /// service n'a rien publié, chaque passage ne coûte qu'un test d'existence de fichier.
+    private func waitForServiceInstall() {
         setupStep = .approval
         serviceInstallBusy = true
         serviceInstallNote = L("setup.card.waiting")
-        let deadline = Date().addingTimeInterval(10 * 60)
         serviceInstallTimer?.invalidate()
         serviceInstallTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }
-                if YamoxyService.isInstalled, ServiceClient().send(.status, timeout: 2).isSuccess {
-                    self.serviceInstallTimer?.invalidate()
-                    self.switchToService()
-                } else if Date() > deadline {
-                    self.serviceInstallTimer?.invalidate()
-                    self.serviceInstallBusy = false
-                    self.serviceInstallNote = nil
-                    self.setupStep = nil
-                    self.setupError = L("service.offer.timeout")
-                }
+                guard let self, !self.relaunching else { return }
+                let installed = YamoxyService.isInstalled
+                let answers = installed && ServiceClient().send(.status, timeout: 2).isSuccess
+                guard YamoxyService.installWait(requested: true, installed: installed, answers: answers, pending: true) == .follow else { return }
+                self.serviceInstallTimer?.invalidate()
+                self.switchToService()
             }
+        }
+    }
+
+    /// Au lancement, sans service : « Installer » avait été cliqué dans ce compte et macOS attend toujours
+    /// l'accord. L'app reprend son attente, sans rouvrir de fenêtre. Si macOS n'a plus la demande, elle oublie.
+    func resumeServiceInstallIfPending() {
+        guard Self.prefs.bool(forKey: Self.installRequestedKey), canOfferService, !serviceInstallBusy,
+              ProcessInfo.processInfo.environment["KIDSAFE_SUPPORT_DIR"] == nil else { return }
+        let status = ServiceControl.daemon.status
+        switch YamoxyService.installWait(requested: true, installed: YamoxyService.isInstalled, answers: false,
+                                         pending: status == .requiresApproval || status == .enabled) {
+        case .forget: Self.prefs.removeObject(forKey: Self.installRequestedKey)
+        case .wait, .follow: waitForServiceInstall()
         }
     }
 
@@ -525,6 +550,7 @@ extension AppModel {
     /// qui reprend les réglages et le proxy (`adoptServiceIfNeeded`).
     private func switchToService() {
         serviceInstallNote = L("service.offer.done")
+        Self.prefs.removeObject(forKey: Self.installRequestedKey)
         Self.prefs.set(true, forKey: Self.adoptPendingKey)
         relaunching = true
         do {

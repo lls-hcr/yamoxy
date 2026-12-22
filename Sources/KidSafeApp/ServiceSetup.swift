@@ -122,6 +122,9 @@ struct ServiceSetupView: View {
                 default:
                     if model.setupError != nil {
                         Button(L("setup.retry")) { model.retryServiceSetup() }.keyboardShortcut(.defaultAction)
+                    } else if model.setupStep == .approval {
+                        // L'attente peut durer : la fenêtre se ferme sans l'interrompre.
+                        Button(L("setup.later")) { close() }.keyboardShortcut(.cancelAction)
                     }
                 }
             }

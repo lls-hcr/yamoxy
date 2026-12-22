@@ -2366,6 +2366,22 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         return ServiceReply(error: nil, hasPassword: true, canModify: false, retryAfter: nil, profileName: "Ce Mac", catalog: nil, status: s)
     }
 
+    /// Constat sur macOS 14 : l'accord donné des heures après le clic sur « Installer » doit être suivi.
+    @Test func anApprovalGivenLateIsStillFollowed() {
+        typealias S = YamoxyService
+        // Rien n'a été demandé dans ce compte : l'app n'attend rien, même si un service répond.
+        #expect(S.installWait(requested: false, installed: true, answers: true, pending: true) == .forget)
+        // Demande en attente d'accord : l'app surveille, il n'y a pas d'échéance.
+        #expect(S.installWait(requested: true, installed: false, answers: false, pending: true) == .wait)
+        // Accord donné, le service démarre : pas encore de réponse, l'app attend encore.
+        #expect(S.installWait(requested: true, installed: true, answers: false, pending: true) == .wait)
+        #expect(S.installWait(requested: true, installed: true, answers: false, pending: false) == .wait)
+        // Le service répond : l'app passe la main.
+        #expect(S.installWait(requested: true, installed: true, answers: true, pending: true) == .follow)
+        // macOS n'a plus la demande et aucun service n'existe : l'app oublie.
+        #expect(S.installWait(requested: true, installed: false, answers: false, pending: false) == .forget)
+    }
+
     @Test func roleDependsOnTheServiceAndTheAccount() {
         #expect(YamoxyService.role(serviceInstalled: false, isAdmin: false) == .legacy)
         #expect(YamoxyService.role(serviceInstalled: false, isAdmin: true) == .legacy)
@@ -3317,10 +3333,13 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(LoginItemsPane.nameKey(osMajor: 27) == LoginItemsPane.nameKey(osMajor: 15))
         #expect(L(LoginItemsPane.nameKey(osMajor: 14)) == "Ouverture")
         #expect(L(LoginItemsPane.nameKey(osMajor: 15)) == "Ouverture et extensions")
-        #expect(L("setup.step.approval.detail", L(LoginItemsPane.nameKey(osMajor: 14))) == "Dans Général → Ouverture, activez Yamoxy.")
+        #expect(L("setup.step.approval.detail", L(LoginItemsPane.nameKey(osMajor: 14))).hasPrefix("Dans Général → Ouverture, activez Yamoxy. "))
+        // macOS 14 demande le mot de passe administrateur à cette étape : la fenêtre le dit.
+        #expect(L("setup.step.approval.detail", "x").contains("mot de passe administrateur"))
         Localization.forcedLanguage = "en"
         #expect(L(LoginItemsPane.nameKey(osMajor: 14)) == "Login Items")
-        #expect(L("setup.step.approval.detail", L(LoginItemsPane.nameKey(osMajor: 15))) == "In General → Login Items & Extensions, turn on Yamoxy.")
+        #expect(L("setup.step.approval.detail", L(LoginItemsPane.nameKey(osMajor: 15))).hasPrefix("In General → Login Items & Extensions, turn on Yamoxy. "))
+        #expect(L("setup.step.approval.detail", "x").contains("administrator password"))
         #expect(L("app.login.approvalMessage", L(LoginItemsPane.nameKey(osMajor: 14))).contains("General → Login Items, allow"))
     }
 }

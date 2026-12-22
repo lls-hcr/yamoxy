@@ -1073,6 +1073,8 @@ final class AppModel: ObservableObject {
     /// Au lancement : démarre Privoxy puis, si le parent l'avait activé, remet le proxy du Mac.
     func startUp() {
         if viaService { serviceStartUp(); return }
+        // Hors du lancement lui-même : la question est posée à macOS.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.resumeServiceInstallIfPending() }
         startHeartbeat()
         ensureFreePort()
         applyPrivoxyOptions()        // ex. journal des blocages requis par les notifications (versions précédentes)

@@ -21,6 +21,26 @@ extension YamoxyService {
         return isAdmin ? .parent : .child
     }
 
+    /// Ce que fait l'app tant que macOS attend l'accord du parent pour le service (Réglages Système).
+    public enum InstallWait: Equatable, Sendable {
+        /// Rien n'a été demandé dans ce compte, ou macOS n'a plus la demande : l'app n'attend rien.
+        case forget
+        /// La demande attend toujours : l'app surveille, sans limite de temps. Un accord donné tard (mot de
+        /// passe à retrouver, pause) doit être suivi comme un accord immédiat.
+        case wait
+        /// Le service répond : l'app lui passe la main.
+        case follow
+    }
+
+    /// - requested: le parent a cliqué « Installer » dans ce compte, et l'installation n'est pas finie.
+    /// - installed, answers: le service a publié son état, et il répond.
+    /// - pending: macOS garde la demande (en attente d'accord, ou accordée).
+    public static func installWait(requested: Bool, installed: Bool, answers: Bool, pending: Bool) -> InstallWait {
+        guard requested else { return .forget }
+        if installed && answers { return .follow }
+        return pending || installed ? .wait : .forget
+    }
+
     /// Le service a-t-il été installé sur ce Mac ? Il publie son état dans un fichier lisible par tous.
     public static var isInstalled: Bool { FileManager.default.fileExists(atPath: statusFile(in: systemDir).path) }
 
