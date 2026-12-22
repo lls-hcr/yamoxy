@@ -16,7 +16,7 @@ gambling, scams, social networks on a schedule, and any domain you choose.
 
 ## Install
 
-Requires macOS 14 Sonoma or later. Tested on macOS 14, 15, 26 and 27 (Apple Silicon Macs).
+Requires macOS 14 Sonoma or later. Tested on macOS 14, 15, 26 and 27 (Apple Silicon Macs). The app also includes the Intel version, but it has not been tested on an Intel Mac yet.
 
 1. Open `Yamoxy.dmg` and drag **Yamoxy** to **Applications**.
 2. Open Yamoxy. macOS asks you to confirm opening an app downloaded from the internet: click **Open**.
