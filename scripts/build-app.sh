@@ -6,7 +6,7 @@
 # Usage : scripts/build-app.sh [--universal]
 set -eu
 cd "$(dirname "$0")/.."
-VERSION="0.11.6"
+VERSION="0.11.7"
 # Numéro de build : celui de la version, sauf pour une copie d'essai (KIDSAFE_BUILD), que les apps et le
 # service déjà lancés reconnaissent alors comme une mise à jour et relancent.
 BUILD="${KIDSAFE_BUILD:-$VERSION}"
