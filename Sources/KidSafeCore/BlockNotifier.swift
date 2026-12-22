@@ -43,17 +43,26 @@ public struct BlockAlert: Codable, Sendable, Equatable {
 public struct BlockOwners: Codable, Sendable, Equatable {
     /// Empreinte du site → compte. Le nom du site n'est pas écrit sur le disque.
     public private(set) var owners: [String: UInt32] = [:]
+    /// Empreinte du site → début du rattachement en cours (absent des fichiers de la 0.11.4).
+    public private(set) var assigned: [String: Date]?
     public init() {}
 
     /// Compte auquel revient ce blocage. `screen` : compte à l'écran (nil à la fenêtre d'ouverture de session) ;
     /// `open` : comptes dont la session est ouverte.
-    public mutating func owner(of key: String, screen: UInt32?, open: Set<UInt32>) -> UInt32? {
+    public mutating func owner(of key: String, screen: UInt32?, open: Set<UInt32>, now: Date = Date()) -> UInt32? {
         owners = owners.filter { open.contains($0.value) || $0.value == screen }   // session fermée : oubliée
+        assigned = assigned?.filter { owners[$0.key] != nil }
         let id = Self.fingerprint(key)
         if let known = owners[id], known != screen { return known }
-        if let screen { owners[id] = screen }
+        if let screen, owners[id] != screen {
+            owners[id] = screen
+            assigned = (assigned ?? [:]).merging([id: now]) { $1 }
+        }
         return screen
     }
+
+    /// Début du rattachement en cours de ce site (passé lointain : rattaché avant que la date soit notée).
+    public func assignedAt(_ key: String) -> Date { assigned?[Self.fingerprint(key)] ?? .distantPast }
 
     static func fingerprint(_ key: String) -> String {
         SHA256.hash(data: Data(key.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
@@ -69,7 +78,68 @@ public struct BlockOwners: Codable, Sendable, Equatable {
         (try? JSONDecoder().decode(BlockOwners.self, from: Data(contentsOf: url))) ?? BlockOwners()
     }
 
-    /// Lisible seulement par son propriétaire (root pour le service).
+    /// Lisible seulement par son propriétaire (root pour le service). Les dates gardent le format par défaut de
+    /// Foundation : il les rend à l'identique, ce dont dépend la comparaison avec `BackgroundBlocks.Period.since`.
+    public func save(to url: URL) throws {
+        try JSONEncoder().encode(self).write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+}
+
+/// Blocages du journal qui reviennent à un autre compte que celui à l'écran : les relances d'un navigateur
+/// resté ouvert dans une session en arrière-plan (voir `BlockOwners`). La page du moniteur s'en sert pour
+/// les compter au bon compte.
+///
+/// Une période par hôte et par rattachement : de la première à la dernière relance. Pendant ce temps tous les
+/// blocages de cet hôte sont au même compte, qu'il soit à l'écran ou non.
+public struct BackgroundBlocks: Codable, Sendable, Equatable {
+    public struct Period: Codable, Sendable, Equatable {
+        /// Empreinte de l'hôte : son nom n'est pas écrit sur le disque.
+        public var host: String
+        /// Nom court du compte auquel reviennent ces blocages.
+        public var account: String
+        /// Début du rattachement du site à ce compte : une autre date, une autre période.
+        public var since: Date
+        public var from: Date
+        public var to: Date
+    }
+
+    public static let maxPeriods = 500
+    public private(set) var periods: [Period] = []
+    public init() {}
+
+    /// Note une relance : l'hôte bloqué à cet instant revient à `account`.
+    public mutating func note(host: String, account: String, since: Date, at date: Date) {
+        let id = BlockOwners.fingerprint(host)
+        if let i = periods.lastIndex(where: { $0.host == id && $0.account == account && $0.since == since }) {
+            periods[i].from = min(periods[i].from, date)
+            periods[i].to = max(periods[i].to, date)
+        } else {
+            periods.append(Period(host: id, account: account, since: since, from: date, to: date))
+            if periods.count > Self.maxPeriods { periods.removeFirst(periods.count - Self.maxPeriods) }
+        }
+    }
+
+    /// Fonction qui donne le compte auquel revient un blocage du journal, ou nil s'il est au compte à l'écran.
+    public func lookup() -> (BlockLog.Entry) -> String? {
+        guard !periods.isEmpty else { return { _ in nil } }
+        let byHost = Dictionary(grouping: periods, by: \.host)
+        var ids: [String: String] = [:]
+        return { e in
+            let id = ids[e.host] ?? BlockOwners.fingerprint(e.host)
+            ids[e.host] = id
+            // Une milliseconde de marge : l'instant est relu dans le journal, puis dans ce fichier.
+            return byHost[id]?.last { $0.from.addingTimeInterval(-0.001) <= e.date && e.date <= $0.to.addingTimeInterval(0.001) }?.account
+        }
+    }
+
+    public mutating func reset() { periods = [] }
+
+    public static func load(from url: URL) -> BackgroundBlocks {
+        (try? JSONDecoder().decode(BackgroundBlocks.self, from: Data(contentsOf: url))) ?? BackgroundBlocks()
+    }
+
+    /// Lisible seulement par son propriétaire (root pour le service) : c'est un historique d'usage du Mac.
     public func save(to url: URL) throws {
         try JSONEncoder().encode(self).write(to: url, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
@@ -111,9 +181,21 @@ public final class BlockNotifier {
     }
 
     func process(_ entries: [BlockLog.Entry], now: Date) -> Match? {
-        shown = shown.filter { now.timeIntervalSince($0.value) < Self.repeatInterval }
+        choose(from: alertable(entries, now: now), now: now)
+    }
+
+    /// Un blocage du journal qui mérite une fenêtre (ni publicité, ni pistage), avec ce qu'elle afficherait.
+    public typealias Seen = (entry: BlockLog.Entry, match: Match)
+
+    /// Les blocages signalables ajoutés au journal depuis l'appel précédent, dans l'ordre, sans en choisir un.
+    public func pollAlertable(now: Date = Date()) -> [Seen] {
+        alertable(readNewEntries(), now: now)
+    }
+
+    func alertable(_ entries: [BlockLog.Entry], now: Date) -> [Seen] {
         lookups = lookups.filter { now.timeIntervalSince($0.value.date) < Self.repeatInterval }
         var files: [(name: String, data: Data)]?
+        var out: [Seen] = []
         for e in entries where !e.host.isEmpty {
             let match: Match?
             if let cached = lookups[e.host] {
@@ -123,9 +205,18 @@ public final class BlockNotifier {
                 match = Self.classify(host: e.host, files: files ?? [])
                 lookups[e.host] = (now, match)
             }
-            guard let match, shown[match.key] == nil else { continue }
-            shown[match.key] = now
-            return match
+            if let match { out.append((e, match)) }
+        }
+        return out
+    }
+
+    /// Le blocage à signaler : le premier qui ne l'a pas été pendant la période, parmi ceux que `eligible`
+    /// retient (ceux du compte à l'écran). Au plus un par appel, pour ne pas inonder l'écran.
+    public func choose(from seen: [Seen], now: Date = Date(), eligible: (Match) -> Bool = { _ in true }) -> Match? {
+        shown = shown.filter { now.timeIntervalSince($0.value) < Self.repeatInterval }
+        for s in seen where shown[s.match.key] == nil && eligible(s.match) {
+            shown[s.match.key] = now
+            return s.match
         }
         return nil
     }

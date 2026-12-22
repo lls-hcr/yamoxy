@@ -78,17 +78,19 @@ public struct BlockActivity: Codable, Sendable, Equatable {
 /// Blocages de tout le Mac, et de chaque compte passé à l'écran.
 public struct ServiceActivity: Codable, Sendable, Equatable {
     public var all: BlockActivity
-    /// Nom court du compte → ses blocages (ceux survenus pendant qu'il était à l'écran).
+    /// Nom court du compte → ses blocages : ceux survenus pendant qu'il était à l'écran, et les relances de son
+    /// navigateur resté ouvert en arrière-plan pendant qu'un autre compte y était (`BackgroundBlocks`).
     public var accounts: [String: BlockActivity]
 
     public init(all: BlockActivity, accounts: [String: BlockActivity]) { self.all = all; self.accounts = accounts }
 
-    public static func make(entries: [BlockLog.Entry], timeline: ScreenTimeline, now: Date = Date(),
-                            calendar: Calendar = .current) -> ServiceActivity {
+    public static func make(entries: [BlockLog.Entry], timeline: ScreenTimeline, background: BackgroundBlocks = .init(),
+                            now: Date = Date(), calendar: Calendar = .current) -> ServiceActivity {
         var byAccount: [String: [BlockLog.Entry]] = [:]
         for name in timeline.accounts { byAccount[name] = [] }
+        let inBackground = background.lookup()
         for e in entries {
-            if let name = timeline.account(at: e.date) { byAccount[name, default: []].append(e) }
+            if let name = inBackground(e) ?? timeline.account(at: e.date) { byAccount[name, default: []].append(e) }
         }
         return ServiceActivity(all: Monitor.activity(entries, now: now, calendar: calendar),
                                accounts: byAccount.mapValues { Monitor.activity($0, now: now, calendar: calendar) })

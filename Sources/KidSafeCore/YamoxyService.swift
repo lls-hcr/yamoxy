@@ -28,6 +28,9 @@ public enum YamoxyService {
     /// Compte auquel chaque site bloqué est rattaché (voir `BlockOwners`) : lisible par root seulement.
     public static func blockOwnersFile(in dir: URL = supportDir) -> URL { dir.appendingPathComponent("block-owners.json") }
 
+    /// Blocages venus d'une session en arrière-plan (voir `BackgroundBlocks`) : lisible par root seulement.
+    public static func backgroundBlocksFile(in dir: URL = supportDir) -> URL { dir.appendingPathComponent("background-blocks.json") }
+
     /// État publié par le service, lisible par tous les comptes (il ne contient aucun secret).
     public struct Status: Codable, Sendable, Equatable {
         public var version: String

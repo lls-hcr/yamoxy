@@ -3450,3 +3450,91 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(BlockOwners.openSessions(in: nil).isEmpty && BlockOwners.openSessions(in: ["Name": "x"]).isEmpty)
     }
 }
+
+/// Les relances d'une session en arrière-plan sont comptées, dans le moniteur, pour le compte qui a demandé le site.
+@Suite struct BackgroundBlockTests {
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    private func at(_ minutes: Double) -> Date { t0.addingTimeInterval(minutes * 60) }
+    private func block(_ host: String, _ minutes: Double) -> BlockLog.Entry { .init(date: at(minutes), target: host + ":443", host: host) }
+
+    @Test func aRetryIsCountedForTheAccountThatAskedForTheSite() {
+        // Lou ouvre le site (minute 1), Camille reprend l'écran (minute 10) ; le navigateur de Lou le redemande
+        // aux minutes 12 et 400 (réveil du Mac). Entre-temps Camille se voit bloquer un traceur, à elle.
+        var t = ScreenTimeline()
+        t.record("lou", at: at(0)); t.record("camille", at: at(10))
+        let burst = (0..<8).map { block("adulte.test", 12 + Double($0) / 600) }
+        let entries = [block("adulte.test", 1)] + burst + [block("pub.test", 13), block("adulte.test", 400)]
+        var bg = BackgroundBlocks()
+        for e in burst + [entries.last!] { bg.note(host: e.host, account: "lou", since: at(1), at: e.date) }
+        #expect(bg.periods.count == 1 && bg.periods[0].from == burst[0].date && bg.periods[0].to == at(400))
+
+        let before = ServiceActivity.make(entries: entries, timeline: t, now: at(420))
+        #expect(before.accounts["lou"]?.total == 1 && before.accounts["camille"]?.total == 3)
+        let a = ServiceActivity.make(entries: entries, timeline: t, background: bg, now: at(420))
+        #expect(a.all.total == 4)
+        #expect(a.accounts["lou"]?.total == 3 && a.accounts["lou"]?.hosts == ["adulte.test": 3])
+        #expect(a.accounts["camille"]?.total == 1 && a.accounts["camille"]?.hosts == ["pub.test": 1])
+    }
+
+    @Test func aNewOwnershipStartsANewPeriod() {
+        var bg = BackgroundBlocks()
+        bg.note(host: "adulte.test", account: "lou", since: at(1), at: at(12))
+        bg.note(host: "adulte.test", account: "lou", since: at(1), at: at(20))
+        // Lou a fermé sa session ; Camille a ouvert le site elle-même (minute 30) ; plus tard Lou le redemande.
+        bg.note(host: "adulte.test", account: "lou", since: at(50), at: at(60))
+        #expect(bg.periods.count == 2)
+        let who = bg.lookup()
+        #expect(who(block("adulte.test", 15)) == "lou" && who(block("adulte.test", 60)) == "lou")
+        #expect(who(block("adulte.test", 30)) == nil)          // entre les deux périodes : au compte à l'écran
+        #expect(who(block("autre.test", 15)) == nil && who(block("adulte.test", 11)) == nil)
+        #expect(BackgroundBlocks().lookup()(block("adulte.test", 15)) == nil)
+        bg.reset()
+        #expect(bg.periods.isEmpty)
+    }
+
+    @Test func theListIsCappedSavedAndPrivate() throws {
+        var bg = BackgroundBlocks()
+        for i in 0..<(BackgroundBlocks.maxPeriods + 5) { bg.note(host: "h\(i).test", account: "lou", since: at(0), at: at(Double(i))) }
+        #expect(bg.periods.count == BackgroundBlocks.maxPeriods && bg.lookup()(block("h0.test", 0)) == nil)
+        var small = BackgroundBlocks()
+        small.note(host: "adulte.test", account: "lou", since: Date(), at: Date())
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("yamoxy-arriere-plan-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try small.save(to: url)
+        #expect(BackgroundBlocks.load(from: url) == small)
+        #expect(try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int == 0o600)
+        #expect(!(try String(contentsOf: url, encoding: .utf8)).contains("adulte"))
+        #expect(BackgroundBlocks.load(from: url.appendingPathExtension("absent")) == BackgroundBlocks())
+    }
+
+    @Test func ownershipKeepsItsStartDateAndReadsThe0114File() throws {
+        var o = BlockOwners()
+        _ = o.owner(of: "adulte.test", screen: 502, open: [501, 502], now: at(1))
+        _ = o.owner(of: "adulte.test", screen: 501, open: [501, 502], now: at(12))   // relance : rien ne change
+        _ = o.owner(of: "adulte.test", screen: 502, open: [501, 502], now: at(20))
+        #expect(o.assignedAt("adulte.test") == at(1) && o.assignedAt("autre.test") == .distantPast)
+        _ = o.owner(of: "adulte.test", screen: 501, open: [501], now: at(30))          // session fermée : au parent
+        #expect(o.assignedAt("adulte.test") == at(30))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("yamoxy-owners-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try o.save(to: url)
+        #expect(BlockOwners.load(from: url) == o)
+        // Fichier écrit par la 0.11.4, sans dates : les rattachements sont gardés.
+        try Data("{\"owners\":{\"\(BlockOwners.fingerprint("adulte.test"))\":502}}".utf8).write(to: url)
+        var old = BlockOwners.load(from: url)
+        #expect(old.owner(of: "adulte.test", screen: 501, open: [501, 502]) == 502)
+        #expect(old.assignedAt("adulte.test") == .distantPast)
+    }
+
+    @Test func onlyABlockOfTheOnScreenAccountIsShown() {
+        let n = BlockNotifier(confDir: FileManager.default.temporaryDirectory.appendingPathComponent("yamoxy-absent-\(UUID().uuidString)"))
+        func seen(_ site: String) -> BlockNotifier.Seen { (block(site, 0), .init(site: site, reason: "Adultes", key: site)) }
+        let both = [seen("relance.test"), seen("visite.test")]
+        // Le premier site est une relance en arrière-plan : c'est le second, celui du compte à l'écran, qui est signalé.
+        #expect(n.choose(from: both, now: t0, eligible: { $0.key == "visite.test" })?.site == "visite.test")
+        #expect(n.choose(from: both, now: t0.addingTimeInterval(5), eligible: { $0.key == "visite.test" }) == nil)   // déjà signalé
+        // La relance n'a pas pris la place : si son compte revient à l'écran et rouvre le site, il a sa fenêtre.
+        #expect(n.choose(from: both, now: t0.addingTimeInterval(9), eligible: { _ in true })?.site == "relance.test")
+        #expect(n.choose(from: both, now: t0.addingTimeInterval(BlockNotifier.repeatInterval + 10))?.site == "relance.test")
+    }
+}
