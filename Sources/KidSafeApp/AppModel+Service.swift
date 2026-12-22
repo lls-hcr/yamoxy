@@ -82,6 +82,9 @@ extension AppModel {
     /// `fresh` : redemandé même déverrouillé, le service l'exige pour changer ou supprimer le mot de passe.
     func serviceUnlock(fresh: Bool = false, reason: String? = nil) -> Bool {
         if child.reply?.canModify == true, !(fresh && hasPassword) { return true }
+        // Changer ou supprimer le mot de passe : saisi à l'instant pour déverrouiller, il n'est pas redemandé.
+        // La marge laisse au service, qui vérifie de son côté, le temps de recevoir la demande.
+        if fresh, child.reply?.canModify == true, ParentLock.isFresh(lastPasswordProof, at: Date(), margin: 10) { return true }
         guard child.reachable else { lastError = L("service.unreachable"); objectWillChange.send(); return false }
         guard hasPassword else { lastError = L("service.refused"); objectWillChange.send(); return false }
         while true {
@@ -98,6 +101,7 @@ extension AppModel {
             switch r.error {
             case nil:
                 now = Date()
+                lastPasswordProof = now
                 return true
             case .throttled:
                 notice(L("child.throttled", max(1, Int((r.retryAfter ?? Date()).timeIntervalSinceNow.rounded(.up)))))

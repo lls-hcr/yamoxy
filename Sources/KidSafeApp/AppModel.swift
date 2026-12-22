@@ -95,6 +95,9 @@ final class AppModel: ObservableObject {
     var serviceRepairTried = false
     /// Le service est arrêté et macOS attend l'accord du parent dans Réglages Système pour le lancer.
     @Published var serviceAwaitsApproval = false
+    /// Avec le service : dernière saisie juste du mot de passe parent dans cette app. Sert à ne pas le redemander
+    /// aussitôt pour le changer ou le supprimer ; le service, lui, garde sa propre vérification.
+    var lastPasswordProof: Date?
     /// Installation du service système en cours (attente de l'approbation dans Réglages Système).
     @Published var serviceInstallBusy = false
     @Published var serviceInstallNote: String?
@@ -444,6 +447,8 @@ final class AppModel: ObservableObject {
     func requireUnlock(fresh: Bool = false, reason: String? = nil) -> Bool {
         if viaService { return serviceUnlock(fresh: fresh, reason: reason) }
         guard let hash = catalog.parentPassword, fresh || isLocked else { return true }
+        // Changer ou supprimer le mot de passe : il vient d'être saisi (pour déverrouiller), il n'est pas redemandé.
+        if fresh, !isLocked, parentLock.hasFreshProof(at: Date()) { return true }
         while true {
             let answer = askSecret(title: L("app.lock.title"), message: L(reason ?? (fresh ? "app.lock.confirm" : "app.lock.message")),
                                    ok: L(fresh ? "app.lock.confirmButton" : "app.lock.unlock"), extra: L("app.lock.forgot"))
@@ -466,6 +471,7 @@ final class AppModel: ObservableObject {
     }
 
     func lock() {
+        lastPasswordProof = nil
         if viaService { _ = child.call(.lock); return }
         parentLock.lock()
     }

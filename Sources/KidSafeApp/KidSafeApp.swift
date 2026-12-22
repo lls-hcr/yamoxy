@@ -233,6 +233,7 @@ struct FullMenu: View {
                     }
                     .buttonStyle(.borderless)
                     .help(model.isLocked ? L("app.lock.unlock") : L("app.lock.lockNow"))
+                    .accessibilityIdentifier("menu.lock")
                 }
             }
             if model.canOfferService {

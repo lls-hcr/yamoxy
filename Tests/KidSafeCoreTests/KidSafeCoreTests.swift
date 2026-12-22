@@ -2127,6 +2127,18 @@ private func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
         #expect(!lock.hasFreshProof(at: t0.addingTimeInterval(ParentLock.proofDuration + 1)))
     }
 
+    /// Déverrouiller puis supprimer le mot de passe : une seule saisie, tant qu'elle est récente.
+    @Test func aPasswordJustTypedIsNotAskedAgain() {
+        #expect(!ParentLock.isFresh(nil, at: t0))
+        #expect(ParentLock.isFresh(t0, at: t0.addingTimeInterval(30)))
+        #expect(ParentLock.isFresh(t0, at: t0.addingTimeInterval(ParentLock.proofDuration)))
+        #expect(!ParentLock.isFresh(t0, at: t0.addingTimeInterval(ParentLock.proofDuration + 1)))
+        // L'app prend de l'avance sur le service, pour ne jamais lui envoyer une demande qu'il refuserait.
+        #expect(ParentLock.isFresh(t0, at: t0.addingTimeInterval(ParentLock.proofDuration - 10), margin: 10))
+        #expect(!ParentLock.isFresh(t0, at: t0.addingTimeInterval(ParentLock.proofDuration - 9), margin: 10))
+        #expect(!ParentLock.isFresh(t0.addingTimeInterval(5), at: t0))
+    }
+
     @Test func takingOverTheProxyIsForAdminsOnly() {
         var l = logic(password: "secret")
         var s = ServiceSession()

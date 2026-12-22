@@ -28,8 +28,12 @@ public struct ParentLock: Equatable, Sendable {
     }
 
     /// Le mot de passe vient-il d'être saisi ? Demandé pour le changer ou le supprimer.
-    public func hasFreshProof(at now: Date) -> Bool {
-        provenAt.map { now.timeIntervalSince($0) >= 0 && now.timeIntervalSince($0) <= Self.proofDuration } ?? false
+    public func hasFreshProof(at now: Date) -> Bool { Self.isFresh(provenAt, at: now) }
+
+    /// Une saisie faite à `typedAt` vaut-elle encore preuve ? `margin` : avance que prend l'app sur le service,
+    /// pour ne pas se croire à jour une seconde avant que lui refuse.
+    public static func isFresh(_ typedAt: Date?, at now: Date, margin: TimeInterval = 0) -> Bool {
+        typedAt.map { now.timeIntervalSince($0) >= 0 && now.timeIntervalSince($0) <= proofDuration - margin } ?? false
     }
 
     /// Déverrouillage sans saisie : le parent vient de choisir le mot de passe, ou un administrateur l'a remplacé.
