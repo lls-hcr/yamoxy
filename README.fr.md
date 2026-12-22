@@ -16,7 +16,8 @@ L'app et la CLI partagent le même catalogue : `~/Library/Application Support/Ya
 
 ## Installer et désinstaller (utilisateurs)
 
-Tout se fait depuis [`Yamoxy.dmg`](https://github.com/lls-hcr/yamoxy/releases/latest/download/Yamoxy.dmg), Privoxy est intégré :
+Tout se fait depuis [`Yamoxy.dmg`](https://github.com/lls-hcr/yamoxy/releases/latest/download/Yamoxy.dmg), Privoxy est intégré.
+Nécessite macOS 14 Sonoma ou plus récent. Testé sur macOS 14, 15, 26 et 27 (Mac Apple Silicon).
 
 1. Glissez **Yamoxy** dans **Applications** et ouvrez-le. macOS demande de confirmer l'ouverture d'une app
    téléchargée : cliquez sur **Ouvrir**. Yamoxy est signé (Developer ID) et notarisé par Apple.
