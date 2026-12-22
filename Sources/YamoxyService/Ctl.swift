@@ -8,6 +8,7 @@ import KidSafeCore
 //   status | unlock <mot de passe> | lock | block <domaine> | unblock <domaine>
 //   password <nouveau> | password-remove | takeover on|off | pause <secondes> | resume
 //   refresh | restart | firefox on|off | logging on|off | log <nombre> | clear-log | monitor
+//   social <réseau> allowed|blocked | social <réseau> during|only <début> <fin> (minutes depuis minuit)
 //   import <catalog.json> | uninstall | protection
 //
 // Une ligne de résultat par commande. Les mots de passe ne passent jamais par la ligne de commande.
@@ -77,6 +78,16 @@ func runCtl() -> Never {
             if words.count == 2 { show(cmd, client.send(.setAccountFiltered(account: words[0], filtered: words[1] != "off"))) }
         case "logging":
             c.advanced.logBlocked = arg == "on"
+            show(cmd, client.send(.setCatalog(c)))
+        case "social":
+            // `social bereal blocked|allowed`, ou une plage tous les jours, en minutes depuis minuit :
+            // `social bereal during 480 1020` (bloqué pendant), `social bereal only 480 1020` (autorisé seulement pendant).
+            let w = arg.split(separator: " ").map(String.init)
+            let modes: [String: ServicePolicy.Mode] = ["allowed": .allowed, "blocked": .blocked, "during": .blockedDuring, "only": .allowedOnlyDuring]
+            guard w.count >= 2, SocialService.byID(w[0]) != nil, let mode = modes[w[1]] else { print("social: commande incomplète"); continue }
+            var windows: [TimeWindow] = []
+            if w.count == 4, let start = Int(w[2]), let end = Int(w[3]) { windows = [TimeWindow(days: Array(1...7), start: start, end: end)] }
+            c.services[w[0]] = ServicePolicy(mode: mode, windows: windows)
             show(cmd, client.send(.setCatalog(c)))
         case "refresh": show(cmd, client.send(.refreshLists))
         case "restart": show(cmd, client.send(.restartPrivoxy))
