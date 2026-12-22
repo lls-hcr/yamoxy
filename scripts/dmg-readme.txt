@@ -1,4 +1,4 @@
-Yamoxy (anciennement KidSafe) — contrôle parental pour Mac (version de test)
+Yamoxy — contrôle parental pour Mac (version de test)
 ============================================================================
 
 1. Glissez Yamoxy dans le dossier Applications.
@@ -20,7 +20,7 @@ Guide complet : https://mizuki.ch/documentation/yamoxy/
 Avis et problèmes : menu du gecko → « Envoyer un avis… »
 
 
-Yamoxy (formerly KidSafe) — parental control for Mac (test version)
+Yamoxy — parental control for Mac (test version)
 ===================================================================
 
 1. Drag Yamoxy to the Applications folder.

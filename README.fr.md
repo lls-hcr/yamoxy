@@ -1,6 +1,6 @@
 # Yamoxy
 
-*Anciennement KidSafe.* Yamoxy réunit *yamori* (家守), le gardien de la maison en japonais (c'est aussi le nom du gecko), et *proxy*, le relais par lequel passe la navigation.
+Yamoxy réunit *yamori* (家守), le gardien de la maison en japonais (c'est aussi le nom du gecko), et *proxy*, le relais par lequel passe la navigation.
 
 *[English](README.md)*
 
@@ -17,7 +17,7 @@ L'app et la CLI partagent le même catalogue : `~/Library/Application Support/Ya
 ## Installer et désinstaller (utilisateurs)
 
 Tout se fait depuis [`Yamoxy.dmg`](https://github.com/lls-hcr/yamoxy/releases/latest/download/Yamoxy.dmg), Privoxy est intégré.
-Nécessite macOS 14 Sonoma ou plus récent. Testé sur macOS 14, 15, 26 et 27 (Mac Apple Silicon). L'app contient aussi la version Intel, mais elle n'a pas encore été testée sur un Mac Intel.
+Nécessite macOS 14 Sonoma ou plus récent. Testé sur macOS 14, 15, 26 et 27, sur Mac Apple Silicon. Version Intel incluse, non testée sur un Mac Intel.
 
 1. Glissez **Yamoxy** dans **Applications** et ouvrez-le. macOS demande de confirmer l'ouverture d'une app
    téléchargée : cliquez sur **Ouvrir**. Yamoxy est signé (Developer ID) et notarisé par Apple.

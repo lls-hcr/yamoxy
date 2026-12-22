@@ -1,6 +1,6 @@
 # Yamoxy
 
-*Formerly KidSafe.* Yamoxy blends *yamori* (家守), Japanese for “guardian of the house” (also the name of the gecko), and *proxy*, the relay your browsing goes through.
+Yamoxy blends *yamori* (家守), Japanese for “guardian of the house” (also the name of the gecko), and *proxy*, the relay your browsing goes through.
 
 *[Français](README.fr.md)*
 
@@ -16,7 +16,7 @@ gambling, scams, social networks on a schedule, and any domain you choose.
 
 ## Install
 
-Requires macOS 14 Sonoma or later. Tested on macOS 14, 15, 26 and 27 (Apple Silicon Macs). The app also includes the Intel version, but it has not been tested on an Intel Mac yet.
+Requires macOS 14 Sonoma or later. Tested on macOS 14, 15, 26 and 27 on Apple Silicon Macs. Intel version included, not tested on an Intel Mac.
 
 1. Open `Yamoxy.dmg` and drag **Yamoxy** to **Applications**.
 2. Open Yamoxy. macOS asks you to confirm opening an app downloaded from the internet: click **Open**.
